@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  NAlert, NButton, NCard, NCollapse, NCollapseItem, NDescriptions, NDescriptionsItem, NForm, NFormItem, NInput, NInputNumber, NModal,
-  NPopconfirm, NProgress, NRadioButton, NRadioGroup, NSelect, NSpace, NSpin, NTag, NText,
+  NAlert, NButton, NCard, NCollapse, NCollapseItem, NDescriptions, NDescriptionsItem, NForm, NFormItem, NIcon, NInput, NInputNumber, NModal,
+  NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSpace, NSpin, NTag, NText,
 } from 'naive-ui'
+import { CalendarOutline, RadioOutline, ServerOutline } from '@vicons/ionicons5'
 import { RouterLink, useRouter } from 'vue-router'
 import { api, problemMessage, type Schemas } from '../api/client'
 import UpgradeProgress from '../components/UpgradeProgress.vue'
@@ -245,21 +246,19 @@ const scheduleView = computed(() => {
   }
 })
 const time = (value?: string) => (value ? Date.parse(value) : NaN)
-/** 等待时长已过去的比例。 */
-const waitPercent = computed(() => {
-  const state = upgradeSchedule.value
-  if (!state) return 0
-  const start = time(state.started_at)
-  const end = time(state.deadline_at)
-  if (!(end > start)) return 0
-  return Math.min(100, Math.max(0, Math.round(((now.value - start) / (end - start)) * 100)))
+/** 等待窗口剩余时间以时钟格式显示，超过一小时补上小时位。 */
+const remaining = computed(() => {
+  const seconds = Math.max(0, Math.round((time(upgradeSchedule.value?.deadline_at) - now.value) / 1000))
+  if (!Number.isFinite(seconds)) return '—'
+  const minutes = String(Math.floor(seconds / 60) % 60).padStart(2, '0')
+  const rest = String(seconds % 60).padStart(2, '0')
+  return seconds >= 3600 ? `${Math.floor(seconds / 3600)}:${minutes}:${rest}` : `${minutes}:${rest}`
 })
 function duration(seconds: number) {
   if (seconds >= 3600) return `${Math.floor(seconds / 3600)} 小时${seconds % 3600 >= 60 ? ` ${Math.floor((seconds % 3600) / 60)} 分钟` : ''}`
   if (seconds >= 60) return `${Math.floor(seconds / 60)} 分钟${seconds % 60 ? ` ${seconds % 60} 秒` : ''}`
   return `${seconds} 秒`
 }
-const remaining = computed(() => duration(Math.max(0, Math.round((time(upgradeSchedule.value?.deadline_at) - now.value) / 1000))))
 const nextCheckIn = computed(() => {
   const next = time(upgradeSchedule.value?.next_check_at)
   if (!(next > 0)) return ''
@@ -267,6 +266,10 @@ const nextCheckIn = computed(() => {
   return seconds > 0 ? `${seconds} 秒后` : '马上'
 })
 const hasTime = (value?: string) => !!value && !value.startsWith('0001')
+const scheduleDetailsVisible = ref(false)
+const scheduleDeadline = computed(() => new Date(upgradeSchedule.value!.deadline_at).toLocaleString('zh-CN', {
+  month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+}))
 
 async function loadUpgradeSchedule() {
   const { data } = await api.GET('/api/system/upgrade-schedule').catch(() => ({ data: undefined }))
@@ -431,41 +434,55 @@ onBeforeUnmount(() => {
 
       <div v-if="upgradeSchedule && upgradeSchedule.status !== 'idle'" class="schedule" :class="`schedule-${scheduleView.type}`">
         <div class="schedule-head">
+          <NIcon class="schedule-icon" :size="16"><CalendarOutline /></NIcon>
           <NText strong>预约升级</NText>
-          <NTag size="small" :type="scheduleView.type" :bordered="false">{{ scheduleView.label }}</NTag>
+          <span v-if="upgradeSchedule.status === 'waiting'" class="schedule-badge"><NIcon :size="13"><RadioOutline /></NIcon>等待发布</span>
+          <NTag v-else size="small" round :type="scheduleView.type" :bordered="false">{{ scheduleView.label }}</NTag>
+          <span class="schedule-current">当前版本 {{ info?.version ?? '…' }}</span>
+        </div>
+
+        <div class="schedule-body">
+          <template v-if="upgradeSchedule.status === 'waiting'">
+            <div class="schedule-overview">
+              <div>
+                <h3 class="schedule-title">{{ scheduleView.label }}</h3>
+                <p class="schedule-description">发现目标版本后，自动下载、校验并升级。</p>
+              </div>
+              <div class="schedule-countdown">
+                <span>等待窗口剩余</span>
+                <strong>{{ remaining }}</strong>
+              </div>
+            </div>
+            <dl class="schedule-facts">
+              <div><dt>升级目标</dt><dd>{{ upgradeSchedule.target === 'latest' ? '最新正式版' : upgradeSchedule.target }}</dd></div>
+              <div><dt>下次检查</dt><dd><template v-if="nextCheckIn">{{ nextCheckIn }} · </template>每 {{ duration(upgradeSchedule.interval_seconds) }}</dd></div>
+              <div><dt>等待截止</dt><dd>{{ scheduleDeadline }}</dd></div>
+            </dl>
+          </template>
+
+          <template v-else-if="upgradeSchedule.status === 'updating'">
+            <UpgradeProgress :stage="scheduleStage" :progress="scheduleTask.progress.value" :speed="scheduleTask.speed.value" :target="upgradeSchedule.resolved_version" />
+            <NText v-if="scheduleUnreachable" depth="3" class="schedule-note">管理服务正在重启，恢复后页面自动刷新。</NText>
+          </template>
+
+          <template v-else>
+            <div class="schedule-meta">
+              <span>目标：{{ upgradeSchedule.target === 'latest' ? '最新正式版' : upgradeSchedule.target }}</span>
+              <span v-if="hasTime(upgradeSchedule.finished_at)">结束于 {{ formatTime(upgradeSchedule.finished_at) }}</span>
+            </div>
+          </template>
+          <NText v-if="upgradeSchedule.last_error" type="error" class="schedule-note">{{ upgradeSchedule.last_error }}</NText>
+        </div>
+
+        <div class="schedule-footer">
+          <span v-if="scheduleActive" class="schedule-background"><NIcon :size="16"><ServerOutline /></NIcon>后台检查，关闭页面后继续</span>
           <span class="schedule-actions">
+            <NButton size="small" text class="schedule-details" @click="scheduleDetailsVisible = true">预约详情</NButton>
             <NButton v-if="upgradeSchedule.status === 'waiting'" size="small" :loading="scheduleBusy" @click="cancelUpgradeSchedule">取消预约</NButton>
             <NButton v-if="upgradeSchedule.task_id" size="small" text type="primary" @click="taskCenter.open({ source: 'task', id: upgradeSchedule.task_id })">查看任务</NButton>
             <NButton v-if="scheduleFinished" size="small" text @click="clearUpgradeSchedule">清除</NButton>
           </span>
         </div>
-
-        <template v-if="upgradeSchedule.status === 'waiting'">
-          <NProgress type="line" :percentage="waitPercent" :show-indicator="false" :height="6" processing />
-          <div class="schedule-meta">
-            <span>目标：{{ upgradeSchedule.target === 'latest' ? '最新正式版' : upgradeSchedule.target }}</span>
-            <span>剩余 {{ remaining }}（截止 {{ formatTime(upgradeSchedule.deadline_at) }}）</span>
-            <span>每 {{ duration(upgradeSchedule.interval_seconds) }}检查一次<template v-if="nextCheckIn">，下次 {{ nextCheckIn }}</template></span>
-            <span v-if="hasTime(upgradeSchedule.last_check_at)">上次检查 {{ formatTime(upgradeSchedule.last_check_at) }}</span>
-          </div>
-          <NText v-if="upgradeSchedule.resolved_version && upgradeSchedule.target === 'latest'" depth="3" class="schedule-note">
-            目前最新为 {{ upgradeSchedule.resolved_version }}，不比当前版本新，继续等待。
-          </NText>
-          <NText depth="3" class="schedule-note">管理服务在后台检查，不需要保持页面打开。</NText>
-        </template>
-
-        <template v-else-if="upgradeSchedule.status === 'updating'">
-          <UpgradeProgress :stage="scheduleStage" :progress="scheduleTask.progress.value" :speed="scheduleTask.speed.value" :target="upgradeSchedule.resolved_version" />
-          <NText v-if="scheduleUnreachable" depth="3" class="schedule-note">管理服务正在重启，恢复后页面自动刷新。</NText>
-        </template>
-
-        <template v-else>
-          <div class="schedule-meta">
-            <span>目标：{{ upgradeSchedule.target === 'latest' ? '最新正式版' : upgradeSchedule.target }}</span>
-            <span v-if="hasTime(upgradeSchedule.finished_at)">结束于 {{ formatTime(upgradeSchedule.finished_at) }}</span>
-          </div>
-        </template>
-        <NText v-if="upgradeSchedule.last_error" type="error" class="schedule-note">{{ upgradeSchedule.last_error }}</NText>
       </div>
 
       <NText depth="3" class="footnote">
@@ -473,6 +490,24 @@ onBeforeUnmount(() => {
       </NText>
     </NSpace>
   </NCard>
+
+  <NModal v-model:show="scheduleDetailsVisible" preset="card" title="预约详情" style="width: 560px; max-width: calc(100vw - 32px)">
+    <NDescriptions v-if="upgradeSchedule" label-placement="left" :column="1" bordered>
+      <NDescriptionsItem label="状态">{{ scheduleView.label }}</NDescriptionsItem>
+      <NDescriptionsItem label="升级目标">{{ upgradeSchedule.target === 'latest' ? '最新正式版' : upgradeSchedule.target }}</NDescriptionsItem>
+      <NDescriptionsItem v-if="hasTime(upgradeSchedule.started_at)" label="开始时间">{{ formatTime(upgradeSchedule.started_at) }}</NDescriptionsItem>
+      <NDescriptionsItem label="等待时长">{{ duration(upgradeSchedule.timeout_seconds) }}</NDescriptionsItem>
+      <NDescriptionsItem label="检查间隔">每 {{ duration(upgradeSchedule.interval_seconds) }}</NDescriptionsItem>
+      <NDescriptionsItem v-if="hasTime(upgradeSchedule.deadline_at)" label="等待截止">{{ formatTime(upgradeSchedule.deadline_at) }}</NDescriptionsItem>
+      <NDescriptionsItem v-if="hasTime(upgradeSchedule.last_check_at)" label="上次检查">{{ formatTime(upgradeSchedule.last_check_at) }}</NDescriptionsItem>
+      <NDescriptionsItem v-if="upgradeSchedule.status === 'waiting' && hasTime(upgradeSchedule.next_check_at)" label="下次检查">{{ formatTime(upgradeSchedule.next_check_at) }}</NDescriptionsItem>
+      <NDescriptionsItem v-if="upgradeSchedule.resolved_version" label="发现版本">{{ upgradeSchedule.resolved_version }}</NDescriptionsItem>
+      <NDescriptionsItem v-if="hasTime(upgradeSchedule.finished_at)" label="结束时间">{{ formatTime(upgradeSchedule.finished_at) }}</NDescriptionsItem>
+    </NDescriptions>
+    <NText v-if="upgradeSchedule?.status === 'waiting' && upgradeSchedule.resolved_version && upgradeSchedule.target === 'latest'" depth="3" class="schedule-note">
+      目前最新为 {{ upgradeSchedule.resolved_version }}，不比当前版本新，继续等待。
+    </NText>
+  </NModal>
 
   <NModal v-model:show="scheduleModalVisible" preset="card" title="预约升级" style="width: 560px; max-width: calc(100vw - 32px)">
     <NForm label-placement="left" label-width="90">
@@ -577,21 +612,45 @@ onBeforeUnmount(() => {
 .version-arrow { align-self: center; color: var(--ps-muted); font-size: 18px; }
 .notes { margin: 0; white-space: pre-wrap; font-family: inherit; font-size: 13px; }
 .schedule {
-  padding: 14px 16px;
+  --schedule-accent: #7c5cdb;
   border: 1px solid var(--ps-border);
-  border-left-width: 3px;
-  border-radius: 10px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--ps-surface-raised);
+  color: var(--ps-text);
 }
-.schedule-info { border-left-color: var(--ps-accent); }
-.schedule-success { border-left-color: #18a058; }
-.schedule-warning { border-left-color: #f0a020; }
-.schedule-error { border-left-color: var(--ps-danger); }
-.schedule-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+:global(:root[data-theme='dark'] .schedule) { --schedule-accent: #a394ff; background: #0b1120; }
+.schedule-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 16px 22px; border-bottom: 1px solid var(--ps-border); background: var(--ps-surface); font-size: 13px; }
+.schedule-icon { color: var(--schedule-accent); }
+.schedule-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 20px; background: color-mix(in srgb, var(--schedule-accent) 14%, transparent); color: var(--schedule-accent); font-size: 11px; line-height: 18px; }
+.schedule-current { margin-left: auto; color: var(--ps-muted); font-size: 12px; }
+.schedule-body { padding: 24px 23px 18px; }
+.schedule-overview { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.schedule-title { margin: 0; font-size: 16px; font-weight: 600; }
+.schedule-description { margin: 8px 0 0; color: var(--ps-muted); font-size: 12px; }
+.schedule-countdown { flex-shrink: 0; text-align: right; }
+.schedule-countdown span { display: block; color: var(--ps-muted); font-size: 12px; }
+.schedule-countdown strong { display: block; margin-top: 2px; font-size: 34px; font-weight: 400; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.schedule-facts { display: flex; flex-wrap: wrap; gap: 18px 36px; margin: 26px 0 0; padding-top: 15px; border-top: 1px solid var(--ps-border); }
+.schedule-facts dt { color: var(--ps-muted); font-size: 12px; }
+.schedule-facts dd { margin: 3px 0 0; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.schedule-facts > div:first-child { min-width: 108px; }
+.schedule-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 13px 22px; border-top: 1px solid var(--ps-border); background: var(--ps-surface); }
+.schedule-background { display: inline-flex; align-items: center; gap: 6px; color: var(--ps-muted); font-size: 12px; }
 .schedule-actions { display: inline-flex; align-items: center; gap: 12px; margin-left: auto; }
+.schedule-details { --n-text-color: var(--schedule-accent) !important; --n-text-color-hover: var(--schedule-accent) !important; --n-text-color-pressed: var(--schedule-accent) !important; --n-text-color-focus: var(--schedule-accent) !important; }
 .schedule-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; font-size: 13px; color: var(--ps-muted); font-variant-numeric: tabular-nums; }
 .schedule-note { display: block; margin-top: 6px; font-size: 13px; }
 .footnote { font-size: 12px; }
 @media (max-width: 767px) {
   .version-arrow { display: none; }
+}
+@media (max-width: 480px) {
+  .schedule-head, .schedule-footer { padding: 13px 16px; }
+  .schedule-current { flex-basis: 100%; margin-left: 26px; }
+  .schedule-body { padding: 20px 16px 16px; }
+  .schedule-overview { align-items: flex-start; flex-wrap: wrap; gap: 16px; }
+  .schedule-countdown { margin-left: auto; }
+  .schedule-facts { gap: 14px 24px; margin-top: 20px; }
 }
 </style>
