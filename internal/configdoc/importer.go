@@ -50,7 +50,7 @@ type PortChange struct {
 // ImportEntry 是预览中的一个实体。
 type ImportEntry struct {
 	Key                string       `json:"key"`
-	Kind               string       `json:"kind" enum:"settings,user,stack,manual_node,remote_source,templates"`
+	Kind               string       `json:"kind" enum:"settings,user,stack,manual_node,remote_source,templates,safekeep"`
 	Name               string       `json:"name"`
 	Action             string       `json:"action" enum:"create,overwrite,skip,rename,excluded"`
 	NewName            string       `json:"new_name,omitempty"`
@@ -270,6 +270,17 @@ func PlanImport(current, incoming *Document, opts ImportOptions) (*ImportPlan, e
 		} else {
 			templates := *incoming.Templates
 			result.Templates = &templates
+		}
+		plan.Entries = append(plan.Entries, entry)
+	}
+	if incoming.Safekeep != nil {
+		entry := ImportEntry{Key: "safekeep", Kind: "safekeep", Name: "safekeep", Action: ActionOverwrite, PortChanges: []PortChange{}}
+		if excluded(entry.Key) {
+			entry.Action = ActionExcluded
+		} else {
+			safekeep := *incoming.Safekeep
+			safekeep.Targets = append([]string{}, incoming.Safekeep.Targets...)
+			result.Safekeep = &safekeep
 		}
 		plan.Entries = append(plan.Entries, entry)
 	}

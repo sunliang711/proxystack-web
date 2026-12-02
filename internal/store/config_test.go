@@ -64,4 +64,30 @@ func TestSaveLoadDocumentRoundTrip(t *testing.T) {
 	require.Len(t, loaded.Stacks, 2)
 	require.Equal(t, usa1ID, loaded.Stacks[1].ID)
 	require.Equal(t, "us-east", loaded.Stacks[0].Mihomo.Upstreams[0].Stack)
+
+	// SafeKeep 配置写入与读出一致。
+	loaded.Safekeep = &configdoc.Safekeep{
+		Enabled:    false,
+		Schedule:   "0 */4 * * *",
+		Timeout:    600,
+		URL:        "https://safekeep.example.com",
+		APIKey:     "sk_store_test",
+		Path:       "edge/hk",
+		Targets:    []string{"s3", "r2"},
+		Passphrase: "store-passphrase",
+	}
+	require.NoError(t, st.InTx(ctx, func(q *dbq.Queries) error { return store.SaveDocument(ctx, q, loaded) }))
+	require.NoError(t, st.InTx(ctx, func(q *dbq.Queries) error {
+		loaded, err = store.LoadDocument(ctx, q)
+		return err
+	}))
+	require.NotNil(t, loaded.Safekeep)
+	require.Equal(t, "https://safekeep.example.com", loaded.Safekeep.URL)
+	require.Equal(t, "sk_store_test", loaded.Safekeep.APIKey)
+	require.Equal(t, "edge/hk", loaded.Safekeep.Path)
+	require.Equal(t, []string{"s3", "r2"}, loaded.Safekeep.Targets)
+	require.Equal(t, "store-passphrase", loaded.Safekeep.Passphrase)
+	require.False(t, loaded.Safekeep.Enabled)
+	require.Equal(t, "0 */4 * * *", loaded.Safekeep.Schedule)
+	require.Equal(t, 600, loaded.Safekeep.Timeout)
 }

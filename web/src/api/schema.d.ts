@@ -2589,7 +2589,7 @@ export interface components {
             change: "added" | "removed" | "modified";
             fields: components["schemas"]["FieldChange"][];
             /** @enum {string} */
-            kind: "settings" | "user" | "stack" | "manual_node" | "remote_source" | "templates";
+            kind: "settings" | "user" | "stack" | "manual_node" | "remote_source" | "templates" | "safekeep";
             name: string;
         };
         DirectOverride: {
@@ -2773,7 +2773,7 @@ export interface components {
             action: "create" | "overwrite" | "skip" | "rename" | "excluded";
             key: string;
             /** @enum {string} */
-            kind: "settings" | "user" | "stack" | "manual_node" | "remote_source" | "templates";
+            kind: "settings" | "user" | "stack" | "manual_node" | "remote_source" | "templates" | "safekeep";
             name: string;
             new_name?: string;
             port_changes: components["schemas"]["PortChange"][];

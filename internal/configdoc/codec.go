@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -80,6 +81,9 @@ func (d *Document) Normalize() {
 	if d.Templates == nil {
 		d.Templates = &Templates{}
 	}
+	if d.Safekeep != nil {
+		d.Safekeep.Normalize()
+	}
 	for index := range d.ManualNodes {
 		node := &d.ManualNodes[index]
 		if node.Mode == "" {
@@ -152,6 +156,26 @@ func (s *Settings) Normalize() {
 	}
 	fill(&s.DownloadProxy.Listener, defaults.DownloadProxy.Listener)
 	fill(&s.DownloadProxy.Protocol, defaults.DownloadProxy.Protocol)
+}
+
+// Normalize 规范化 SafeKeep 备份任务配置并补齐缺省计划和超时。
+func (s *Safekeep) Normalize() {
+	if s.Schedule == "" {
+		s.Schedule = DefaultSafekeepSchedule
+	}
+	if s.Timeout == 0 {
+		s.Timeout = DefaultSafekeepTimeout
+	}
+	s.URL = strings.TrimSpace(s.URL)
+	s.APIKey = strings.TrimSpace(s.APIKey)
+	s.Path = strings.Trim(strings.TrimSpace(s.Path), "/")
+	targets := make([]string, 0, len(s.Targets))
+	for _, target := range s.Targets {
+		if target = strings.TrimSpace(target); target != "" {
+			targets = append(targets, target)
+		}
+	}
+	s.Targets = targets
 }
 
 // Normalize 补齐用户的空列表和缺省值。

@@ -48,6 +48,7 @@ func Subset(doc *Document, scope ExportScope, exportedAt time.Time) (*Document, 
 		out.ManualNodes = source.ManualNodes
 		out.RemoteSources = source.RemoteSources
 		out.Templates = source.Templates
+		out.Safekeep = source.Safekeep
 	case ScopeStacks:
 		users := []string{}
 		for _, name := range scope.Stacks {
@@ -118,6 +119,9 @@ func Subset(doc *Document, scope ExportScope, exportedAt time.Time) (*Document, 
 	}
 	for index := range out.RemoteSources {
 		out.RemoteSources[index].ID = 0
+	}
+	if out.Safekeep != nil {
+		out.Safekeep.Normalize()
 	}
 	return out, nil
 }

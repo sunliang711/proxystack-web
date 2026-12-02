@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -195,6 +196,11 @@ func (s *Service) mutateConfig(ctx context.Context, actor Actor, change *ConfigC
 		if err != nil {
 			return nil, err
 		}
+	}
+	if !reflect.DeepEqual(before.Safekeep, result.Safekeep) {
+		s.scheduler.mu.Lock()
+		delete(s.scheduler.next, JobSafekeep)
+		s.scheduler.mu.Unlock()
 	}
 	// 手动暂停开关不进入待应用变更：无论改动来自哪里，保存后立即生效。
 	change.Notes = s.syncPauses(ctx, before, result)

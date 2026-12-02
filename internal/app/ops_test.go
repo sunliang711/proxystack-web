@@ -134,6 +134,19 @@ func TestMigrationPackageRestoresAnotherInstance(t *testing.T) {
 	sourceDoc, err := source.svc.LoadConfig(ctx)
 	require.NoError(t, err)
 	sourceToken := sourceDoc.Users[0].SubToken
+	skJob := jobNamed(t, source, app.JobSafekeep)
+	require.NoError(t, source.svc.UpdateJob(ctx, source.actor, skJob.ID, app.JobUpdate{
+		Schedule: "30 4 * * *",
+		Enabled:  true,
+		Timeout:  450,
+		Params: app.JobParams{
+			SafekeepURL:     "https://safekeep.example.com",
+			SafekeepAPIKey:  "sk_migrate_key",
+			SafekeepPath:    "prod/source",
+			SafekeepTargets: []string{"s3"},
+			Passphrase:      "migrate-pass",
+		},
+	}))
 
 	id, err := source.svc.ExportPackage(ctx, source.actor, app.ExportRequest{Passphrase: "correct horse"})
 	require.NoError(t, err)
@@ -188,6 +201,14 @@ func TestMigrationPackageRestoresAnotherInstance(t *testing.T) {
 	doc, err := restored.LoadConfig(ctx)
 	require.NoError(t, err)
 	require.Equal(t, sourceToken, doc.Users[0].SubToken)
+	require.NotNil(t, doc.Safekeep)
+	require.Equal(t, "https://safekeep.example.com", doc.Safekeep.URL)
+	require.Equal(t, "sk_migrate_key", doc.Safekeep.APIKey)
+	require.Equal(t, "prod/source", doc.Safekeep.Path)
+	require.Equal(t, []string{"s3"}, doc.Safekeep.Targets)
+	require.Equal(t, "migrate-pass", doc.Safekeep.Passphrase)
+	require.Equal(t, "30 4 * * *", doc.Safekeep.Schedule)
+	require.Equal(t, 450, doc.Safekeep.Timeout)
 	require.Empty(t, doc.Users[0].Note, "user data comes from the package")
 	require.Equal(t, "203.0.113.9", doc.Settings.Basic.ExternalHost)
 	panel, err := store.GetPanelSettings(ctx, st.Q)

@@ -1386,7 +1386,8 @@
               "stack",
               "manual_node",
               "remote_source",
-              "templates"
+              "templates",
+              "safekeep"
             ],
             "type": "string"
           },
@@ -2012,7 +2013,8 @@
               "stack",
               "manual_node",
               "remote_source",
-              "templates"
+              "templates",
+              "safekeep"
             ],
             "type": "string"
           },

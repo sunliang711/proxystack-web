@@ -144,3 +144,60 @@ func TestSafekeepBackupJob(t *testing.T) {
 	require.Empty(t, backupJob.Params.SafekeepURL)
 	require.Empty(t, backupJob.Params.SafekeepAPIKey)
 }
+
+// TestSafekeepConfigExportImport 验证 SafeKeep 任务配置随「导出全部配置」导出并能在另一台实例导入恢复。
+func TestSafekeepConfigExportImport(t *testing.T) {
+	ctx := context.Background()
+	source := newTrafficHarness(t)
+	job := jobNamed(t, source, app.JobSafekeep)
+	require.NoError(t, source.svc.UpdateJob(ctx, source.actor, job.ID, app.JobUpdate{
+		Schedule: "15 */6 * * *",
+		Enabled:  false,
+		Timeout:  600,
+		Params: app.JobParams{
+			SafekeepURL:     "https://safekeep.example.com",
+			SafekeepAPIKey:  "sk_export_key",
+			SafekeepPath:    "prod/node1",
+			SafekeepTargets: []string{"s3", "r2"},
+			Passphrase:      "safekeep-pass",
+		},
+	}))
+
+	exported, err := source.svc.ExportConfig(ctx, source.actor, app.ExportOptions{
+		Scope:      configdoc.ExportScope{Scope: configdoc.ScopeAll},
+		Format:     configdoc.FormatYAML,
+		Secrets:    configdoc.SecretsEncrypted,
+		Passphrase: "transfer-pass",
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(exported.Data), "safekeep:")
+	require.NotContains(t, string(exported.Data), "sk_export_key")
+	require.NotContains(t, string(exported.Data), "safekeep-pass")
+
+	target := newTrafficHarness(t)
+	preview, err := target.svc.ApplyImport(ctx, target.actor, app.ImportRequest{
+		Filename:   exported.Filename,
+		Content:    exported.Data,
+		Passphrase: "transfer-pass",
+		Options:    configdoc.ImportOptions{Mode: configdoc.ImportReplace, Conflict: configdoc.ConflictOverwrite, Ports: configdoc.PortsKeep},
+	})
+	require.NoError(t, err)
+	require.True(t, preview.Valid, preview.Issues)
+
+	importedJob := jobNamed(t, target, app.JobSafekeep)
+	require.Equal(t, "15 */6 * * *", importedJob.Schedule)
+	require.False(t, importedJob.Enabled)
+	require.Equal(t, 600, importedJob.Timeout)
+	require.Equal(t, "https://safekeep.example.com", importedJob.Params.SafekeepURL)
+	require.Equal(t, configdoc.MaskedValue, importedJob.Params.SafekeepAPIKey)
+	require.Equal(t, "prod/node1", importedJob.Params.SafekeepPath)
+	require.Equal(t, []string{"s3", "r2"}, importedJob.Params.SafekeepTargets)
+	require.Equal(t, configdoc.MaskedValue, importedJob.Params.Passphrase)
+
+	// 验证导入后的明文 API Key 与口令已真实落库，LoadConfig 能完整读出。
+	targetDoc, err := target.svc.LoadConfig(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, targetDoc.Safekeep)
+	require.Equal(t, "sk_export_key", targetDoc.Safekeep.APIKey)
+	require.Equal(t, "safekeep-pass", targetDoc.Safekeep.Passphrase)
+}

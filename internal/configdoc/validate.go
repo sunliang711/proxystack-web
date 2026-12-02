@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/robfig/cron/v3"
+
 	"proxystack-web/internal/domain"
 	"proxystack-web/internal/domain/validation"
 )
@@ -95,6 +97,7 @@ func Validate(doc *Document) Issues {
 		validateStack(&issues, doc, path, stack)
 	}
 	validateSubscription(&issues, doc)
+	validateSafekeep(&issues, doc.Safekeep)
 	if len(issues) > 0 {
 		return issues
 	}
@@ -891,5 +894,28 @@ func validateTrafficNotify(issues *Issues, settings Settings) {
 	}
 	if (notify.Username == "") != (notify.Password == "") {
 		issues.add("settings.notify.password", "username and password must be set together")
+	}
+}
+
+var safekeepCronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
+
+func validateSafekeep(issues *Issues, sk *Safekeep) {
+	if sk == nil {
+		return
+	}
+	if _, err := safekeepCronParser.Parse(sk.Schedule); err != nil {
+		issues.add("safekeep.schedule", "invalid cron expression: %s", err.Error())
+	}
+	if sk.Timeout < 1 {
+		issues.add("safekeep.timeout", "must be at least 1 second")
+	}
+	if sk.URL != "" {
+		parsed, err := url.Parse(sk.URL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			issues.add("safekeep.url", "must be an http or https URL")
+		}
+	}
+	if sk.Passphrase != "" && len(sk.Passphrase) < 8 {
+		issues.add("safekeep.passphrase", "must be at least 8 characters")
 	}
 }

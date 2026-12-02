@@ -180,7 +180,7 @@ function waitForRestart() {
     </NCard>
     <NCard title="导出全部配置" size="small">
       <NText depth="3" tag="p">
-        导出系统设置（不含面板监听和管理员）、全部用户和 stack，可在另一台实例导入。流量数据、审计日志和管理员账号不随配置导出。
+        导出系统设置（不含面板监听和管理员）、SafeKeep 备份配置、全部用户和 stack，可在另一台实例导入。流量数据、审计日志和管理员账号不随配置导出。
       </NText>
       <NButton @click="showExport = true">导出</NButton>
     </NCard>

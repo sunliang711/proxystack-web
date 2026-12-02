@@ -140,7 +140,7 @@ var jobTypes = []jobType{
 	{Kind: JobConfigMail, Name: "配置导出邮件", Description: "导出全部配置作为邮件附件发送，设置口令时凭据加密，未设置时明文导出；邮件通知未启用时跳过",
 		Schedule: "30 4 1,15 * *", Timeout: 120, Run: runConfigMailJob},
 	{Kind: JobSafekeep, Name: "配置备份到 SafeKeep", Description: "导出全部配置并上传到 SafeKeep，设置口令时凭据加密，未设置时明文导出；未配置地址或 API Key 时跳过",
-		Schedule: "0 5 * * *", Timeout: 300, Run: runSafekeepBackupJob},
+		Schedule: configdoc.DefaultSafekeepSchedule, Timeout: configdoc.DefaultSafekeepTimeout, Run: runSafekeepBackupJob},
 }
 
 func jobTypeOf(kind string) *jobType {

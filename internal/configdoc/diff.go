@@ -8,7 +8,7 @@ import (
 
 // DiffEntry 是两个版本之间一个实体的变化。
 type DiffEntry struct {
-	Kind   string        `json:"kind" enum:"settings,user,stack,manual_node,remote_source,templates"`
+	Kind   string        `json:"kind" enum:"settings,user,stack,manual_node,remote_source,templates,safekeep"`
 	Name   string        `json:"name"`
 	Change string        `json:"change" enum:"added,removed,modified"`
 	Fields []FieldChange `json:"fields"`
@@ -73,6 +73,17 @@ func Diff(from, to *Document) []DiffEntry {
 		})...)
 	if fields := diffValues(from.Templates, to.Templates); len(fields) > 0 {
 		entries = append(entries, DiffEntry{Kind: "templates", Name: "templates", Change: "modified", Fields: fields})
+	}
+	if from.Safekeep != nil || to.Safekeep != nil {
+		if fields := diffValues(from.Safekeep, to.Safekeep); len(fields) > 0 {
+			change := "modified"
+			if from.Safekeep == nil {
+				change = "added"
+			} else if to.Safekeep == nil {
+				change = "removed"
+			}
+			entries = append(entries, DiffEntry{Kind: "safekeep", Name: "safekeep", Change: change, Fields: fields})
+		}
 	}
 	return entries
 }

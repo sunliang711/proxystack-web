@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"proxystack-web/internal/configdoc"
@@ -313,6 +314,9 @@ func LoadDocument(ctx context.Context, q *dbq.Queries) (*configdoc.Document, err
 		user.PausedStacks = append(user.PausedStacks, stackNames[row.StackID])
 	}
 	if err := loadSubscription(ctx, q, doc, userIndex); err != nil {
+		return nil, err
+	}
+	if err := loadSafekeep(ctx, q, doc); err != nil {
 		return nil, err
 	}
 	doc.Normalize()
@@ -637,6 +641,9 @@ func SaveDocument(ctx context.Context, q *dbq.Queries, doc *configdoc.Document) 
 	if err := saveSubscription(ctx, q, doc, userIDByName); err != nil {
 		return err
 	}
+	if err := saveSafekeep(ctx, q, doc.Safekeep); err != nil {
+		return err
+	}
 	stackIDByName := map[string]int64{}
 	for _, stack := range doc.Stacks {
 		stackIDByName[stack.Name] = stack.ID
@@ -749,4 +756,71 @@ func decodeColumn(data string, target any) error {
 		return nil
 	}
 	return json.Unmarshal([]byte(data), target)
+}
+
+type safekeepJobParams struct {
+	Passphrase      string   `json:"passphrase,omitempty"`
+	SafekeepURL     string   `json:"safekeep_url,omitempty"`
+	SafekeepAPIKey  string   `json:"safekeep_api_key,omitempty"`
+	SafekeepPath    string   `json:"safekeep_path,omitempty"`
+	SafekeepTargets []string `json:"safekeep_targets,omitempty"`
+}
+
+func loadSafekeep(ctx context.Context, q *dbq.Queries, doc *configdoc.Document) error {
+	row, err := q.GetJobByKind(ctx, "safekeep_backup")
+	if errors.Is(err, sql.ErrNoRows) {
+		doc.Safekeep = nil
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var params safekeepJobParams
+	if row.Params != "" {
+		if err := json.Unmarshal([]byte(row.Params), &params); err != nil {
+			return fmt.Errorf("safekeep job params are corrupt: %w", err)
+		}
+	}
+	sk := configdoc.Safekeep{
+		Enabled:    row.Enabled != 0,
+		Schedule:   row.Schedule,
+		Timeout:    int(row.Timeout),
+		URL:        params.SafekeepURL,
+		APIKey:     params.SafekeepAPIKey,
+		Path:       params.SafekeepPath,
+		Targets:    params.SafekeepTargets,
+		Passphrase: params.Passphrase,
+	}
+	sk.Normalize()
+	if sk.IsDefault() {
+		doc.Safekeep = nil
+		return nil
+	}
+	doc.Safekeep = &sk
+	return nil
+}
+
+func saveSafekeep(ctx context.Context, q *dbq.Queries, sk *configdoc.Safekeep) error {
+	if sk == nil {
+		return nil
+	}
+	normalized := *sk
+	normalized.Normalize()
+	params, err := json.Marshal(safekeepJobParams{
+		Passphrase:      normalized.Passphrase,
+		SafekeepURL:     normalized.URL,
+		SafekeepAPIKey:  normalized.APIKey,
+		SafekeepPath:    normalized.Path,
+		SafekeepTargets: normalized.Targets,
+	})
+	if err != nil {
+		return err
+	}
+	return q.UpsertJobByKind(ctx, dbq.UpsertJobByKindParams{
+		Kind:     "safekeep_backup",
+		Schedule: normalized.Schedule,
+		Enabled:  boolInt(normalized.Enabled),
+		Timeout:  int64(normalized.Timeout),
+		Params:   string(params),
+	})
 }

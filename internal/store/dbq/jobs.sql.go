@@ -48,6 +48,24 @@ func (q *Queries) GetJob(ctx context.Context, id int64) (Job, error) {
 	return i, err
 }
 
+const getJobByKind = `-- name: GetJobByKind :one
+SELECT id, kind, schedule, enabled, timeout, params FROM jobs WHERE kind = ?
+`
+
+func (q *Queries) GetJobByKind(ctx context.Context, kind string) (Job, error) {
+	row := q.db.QueryRowContext(ctx, getJobByKind, kind)
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Schedule,
+		&i.Enabled,
+		&i.Timeout,
+		&i.Params,
+	)
+	return i, err
+}
+
 const insertJob = `-- name: InsertJob :exec
 INSERT OR IGNORE INTO jobs (kind, schedule, enabled, timeout, params) VALUES (?, ?, ?, ?, ?)
 `
@@ -254,6 +272,35 @@ func (q *Queries) UpdateJob(ctx context.Context, arg UpdateJobParams) error {
 		arg.Timeout,
 		arg.Params,
 		arg.ID,
+	)
+	return err
+}
+
+const upsertJobByKind = `-- name: UpsertJobByKind :exec
+INSERT INTO jobs (kind, schedule, enabled, timeout, params)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT (kind) DO UPDATE SET
+    schedule = excluded.schedule,
+    enabled = excluded.enabled,
+    timeout = excluded.timeout,
+    params = excluded.params
+`
+
+type UpsertJobByKindParams struct {
+	Kind     string `json:"kind"`
+	Schedule string `json:"schedule"`
+	Enabled  int64  `json:"enabled"`
+	Timeout  int64  `json:"timeout"`
+	Params   string `json:"params"`
+}
+
+func (q *Queries) UpsertJobByKind(ctx context.Context, arg UpsertJobByKindParams) error {
+	_, err := q.db.ExecContext(ctx, upsertJobByKind,
+		arg.Kind,
+		arg.Schedule,
+		arg.Enabled,
+		arg.Timeout,
+		arg.Params,
 	)
 	return err
 }

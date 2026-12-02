@@ -46,6 +46,12 @@ func secretFields(doc *Document) []secretField {
 			secretField{&doc.Settings.NodeExport.Token, RandomToken},
 		)
 	}
+	if doc.Safekeep != nil {
+		fields = append(fields,
+			secretField{&doc.Safekeep.APIKey, nil},
+			secretField{&doc.Safekeep.Passphrase, nil},
+		)
+	}
 	for index := range doc.RemoteSources {
 		fields = append(fields, secretField{&doc.RemoteSources[index].Token, nil})
 	}
@@ -233,6 +239,9 @@ func Decrypt(doc *Document, passphrase string) error {
 	}
 	doc.Secrets = SecretsPlain
 	doc.Encryption = nil
+	if doc.Safekeep != nil {
+		doc.Safekeep.Normalize()
+	}
 	return nil
 }
 

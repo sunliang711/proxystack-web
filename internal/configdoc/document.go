@@ -43,6 +43,48 @@ type Document struct {
 	RemoteSources []RemoteSource `json:"remote_sources,omitempty" yaml:"remote_sources,omitempty"`
 	// Templates 是自定义订阅模板，nil 表示文档不涉及模板。
 	Templates *Templates `json:"templates,omitempty" yaml:"templates,omitempty"`
+	// Safekeep 是「配置备份到 SafeKeep」定时任务的配置，nil 表示未配置或文档不涉及 SafeKeep。
+	Safekeep *Safekeep `json:"safekeep,omitempty" yaml:"safekeep,omitempty"`
+}
+
+// SafeKeep 备份任务的默认配置。
+const (
+	DefaultSafekeepSchedule = "0 5 * * *"
+	DefaultSafekeepTimeout  = 300
+)
+
+// Safekeep 是「配置备份到 SafeKeep」定时任务的配置。
+type Safekeep struct {
+	Enabled    bool     `json:"enabled" yaml:"enabled"`
+	Schedule   string   `json:"schedule" yaml:"schedule"`
+	Timeout    int      `json:"timeout" yaml:"timeout" minimum:"1"`
+	URL        string   `json:"url" yaml:"url,omitempty"`
+	APIKey     string   `json:"api_key" yaml:"api_key,omitempty"`
+	Path       string   `json:"path" yaml:"path,omitempty"`
+	Targets    []string `json:"targets" yaml:"targets,omitempty"`
+	Passphrase string   `json:"passphrase" yaml:"passphrase,omitempty"`
+}
+
+// DefaultSafekeep 返回 SafeKeep 备份任务的默认配置。
+func DefaultSafekeep() Safekeep {
+	return Safekeep{
+		Enabled:  true,
+		Schedule: DefaultSafekeepSchedule,
+		Timeout:  DefaultSafekeepTimeout,
+		Targets:  []string{},
+	}
+}
+
+// IsDefault 判断 SafeKeep 配置是否仍为初始默认值。
+func (s Safekeep) IsDefault() bool {
+	return s.Enabled &&
+		s.Schedule == DefaultSafekeepSchedule &&
+		s.Timeout == DefaultSafekeepTimeout &&
+		s.URL == "" &&
+		s.APIKey == "" &&
+		s.Path == "" &&
+		len(s.Targets) == 0 &&
+		s.Passphrase == ""
 }
 
 // 手工节点模式。
