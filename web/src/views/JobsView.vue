@@ -6,8 +6,7 @@ import {
 } from 'naive-ui'
 import { api, emptyErrors, fieldState, problemMessage, splitProblem, type FormErrors, type Schemas } from '../api/client'
 import ErrorList from '../components/ErrorList.vue'
-import { formatTime } from '../util/format'
-import { describeCron, jobSchedulePresets, resolveSchedulePreset } from '../util/cron'
+import { describeCron, formatScheduleTime, jobSchedulePresets, resolveSchedulePreset } from '../util/cron'
 import { onJobTaskEvent } from '../runtime'
 import { taskCenter } from '../tasks'
 
@@ -73,10 +72,11 @@ watch(preset, (value) => {
   if (editing.value && value !== 'custom') editing.value.schedule = value
 })
 watch(() => editing.value?.schedule, async (schedule) => {
-  if (!schedule) return
+  const timezone = editing.value?.timezone
+  if (!schedule || !timezone) return
   const { data, error } = await api.POST('/api/jobs/preview', { body: { schedule } })
   previewError.value = error ? (error.errors?.[0]?.message ?? problemMessage(error)) : ''
-  preview.value = (data ?? []).map(formatTime)
+  preview.value = (data ?? []).map((time) => formatScheduleTime(time, timezone))
 })
 
 async function save() {
@@ -109,13 +109,13 @@ const columns: DataTableColumns<Job> = [
       return text ? h('div', [h('div', text), code]) : code
     },
   },
-  { title: '下次执行', key: 'next', width: 180, render: (row) => (row.enabled && row.next_runs[0] ? formatTime(row.next_runs[0]) : '—') },
+  { title: '下次执行', key: 'next', width: 180, render: (row) => (row.enabled && row.next_runs[0] ? formatScheduleTime(row.next_runs[0], row.timezone) : '—') },
   {
     title: '最近一次', key: 'last', width: 200,
     render: (row) => {
       if (!row.last_run) return '—'
       const view = statusView[row.last_run.status]
-      return h(NSpace, { size: 6, align: 'center' }, { default: () => [h(NTag, { size: 'small', type: view.type }, { default: () => view.label }), formatTime(row.last_run!.started_at)] })
+      return h(NSpace, { size: 6, align: 'center' }, { default: () => [h(NTag, { size: 'small', type: view.type }, { default: () => view.label }), formatScheduleTime(row.last_run!.started_at, row.timezone)] })
     },
   },
   { title: '启用', key: 'enabled', width: 70, render: (row) => h(NSwitch, { size: 'small', value: row.enabled, onUpdateValue: (value: boolean) => toggle(row, value) }) },
@@ -134,6 +134,7 @@ const columns: DataTableColumns<Job> = [
 
 <template>
   <NCard title="任务计划" class="table-panel">
+    <template #header-extra><NText depth="3">执行时区：{{ jobs[0]?.timezone ?? '—' }}（系统设置）</NText></template>
     <NDataTable :columns="columns" :data="jobs" :loading="loading" :row-key="(row: Job) => row.id" :scroll-x="1040" />
   </NCard>
 
@@ -147,7 +148,7 @@ const columns: DataTableColumns<Job> = [
         <NFormItem v-if="preset === 'custom'" label="cron 表达式" v-bind="fieldState(errors, 'schedule', `五段式：分 时 日 月 周；默认 ${editing.default_schedule}`)">
           <NInput v-model:value="editing.schedule" />
         </NFormItem>
-        <NFormItem label="未来执行时间">
+        <NFormItem :label="`未来执行时间（${editing.timezone}）`">
           <NText v-if="previewError" type="error">{{ previewError }}</NText>
           <NSpace v-else vertical :size="2"><NText v-for="time in preview" :key="time" depth="3">{{ time }}</NText></NSpace>
         </NFormItem>
@@ -203,7 +204,7 @@ const columns: DataTableColumns<Job> = [
       <div v-for="item in history.runs" :key="item.id" class="run">
         <NSpace align="center" :size="8">
           <NTag size="small" :type="statusView[item.status].type">{{ statusView[item.status].label }}</NTag>
-          <NText>{{ formatTime(item.started_at) }}</NText>
+          <NText>{{ formatScheduleTime(item.started_at, history.job.timezone) }}</NText>
           <NText depth="3">{{ item.trigger === 'manual' ? '手动' : '计划' }}</NText>
           <NButton size="tiny" @click="taskCenter.open({ source: 'job', id: item.id }); history = null">查看详情</NButton>
         </NSpace>

@@ -301,6 +301,7 @@ type BasicSettings struct {
 	ExternalHost string `json:"external_host" yaml:"external_host" doc:"订阅节点默认 server，域名或 IP"`
 	InternalHost string `json:"internal_host" yaml:"internal_host,omitempty" required:"false" doc:"授权用户的内网节点 server，域名或 IP"`
 	Timezone     string `json:"timezone" yaml:"timezone" doc:"流量统计周期边界使用的时区"`
+	CronTimezone string `json:"cron_timezone" yaml:"cron_timezone,omitempty" required:"false" doc:"定时任务执行时区，留空时沿用基本时区"`
 	PanelURL     string `json:"panel_url" yaml:"panel_url,omitempty" doc:"面板经 nginx 访问的地址，用于通知邮件中的链接"`
 }
 

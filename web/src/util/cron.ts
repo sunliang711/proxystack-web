@@ -43,6 +43,15 @@ export function resolveSchedulePreset(schedule: string): string {
   return jobSchedulePresets.find((item) => item.value !== 'custom' && item.value === schedule)?.value ?? 'custom'
 }
 
+/** 按任务时区显示执行时间，避免浏览器本地时区造成偏差。 */
+export function formatScheduleTime(value: string, timezone: string): string {
+  return new Date(value).toLocaleString('zh-CN', {
+    timeZone: timezone,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  })
+}
+
 export function describeCron(expr: string): string | null {
   const text = expr.trim()
   if (text.startsWith('@')) {

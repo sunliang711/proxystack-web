@@ -6,11 +6,20 @@ let server
 let describeCron
 let jobSchedulePresets
 let resolveSchedulePreset
+let formatScheduleTime
 before(async () => {
   server = await createServer({ configFile: false, server: { middlewareMode: true }, logLevel: 'silent' })
-  ;({ describeCron, jobSchedulePresets, resolveSchedulePreset } = await server.ssrLoadModule('/src/util/cron.ts'))
+  ;({ describeCron, jobSchedulePresets, resolveSchedulePreset, formatScheduleTime } = await server.ssrLoadModule('/src/util/cron.ts'))
 })
 after(async () => { await server?.close() })
+
+test('执行时间按任务时区显示并处理夏令时', () => {
+  const at = '2026-12-04T03:00:00Z'
+  assert.match(formatScheduleTime(at, 'UTC'), /03:00:00/)
+  assert.match(formatScheduleTime(at, 'Asia/Shanghai'), /11:00:00/)
+  assert.match(formatScheduleTime(at, 'America/New_York'), /22:00:00/)
+  assert.match(formatScheduleTime('2026-07-04T03:00:00Z', 'America/New_York'), /23:00:00/)
+})
 
 test('常见计划翻译成中文', () => {
   const cases = {

@@ -2371,6 +2371,8 @@ export interface components {
             size: number;
         };
         BasicSettings: {
+            /** @description 定时任务执行时区，留空时沿用基本时区 */
+            cron_timezone?: string;
             /** @description 订阅节点默认 server，域名或 IP */
             external_host: string;
             /** @description 授权用户的内网节点 server，域名或 IP */
@@ -2909,6 +2911,8 @@ export interface components {
             schedule: string;
             /** Format: int64 */
             timeout: number;
+            /** @description 任务实际使用的执行时区 */
+            timezone: string;
         };
         Listener: {
             accounts: components["schemas"]["ListenerAccount"][];

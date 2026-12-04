@@ -159,14 +159,34 @@ type schedulerState struct {
 	running map[string]bool
 	logs    map[int64]string
 	wg      sync.WaitGroup
+
+	timezone string
 }
 
 // cronParser 解析五段式 cron 表达式。
 var cronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
 
+// jobLocation 返回任务时区；旧配置留空时沿用基本时区。
+func jobLocation(settings configdoc.Settings) *time.Location {
+	if tz := settings.Basic.CronTimezone; tz != "" {
+		if loc, err := time.LoadLocation(tz); err == nil {
+			return loc
+		}
+	}
+	return location(settings)
+}
+
+// parseJobSchedule 防止表达式中的时区覆盖系统设置。
+func parseJobSchedule(schedule string) (cron.Schedule, error) {
+	if strings.Contains(schedule, "TZ=") {
+		return nil, errors.New("time zone must be configured in system settings")
+	}
+	return cronParser.Parse(schedule)
+}
+
 // JobSchedulePreview 校验 cron 表达式并返回未来的执行时间，按设置时区计算。
 func (s *Service) JobSchedulePreview(ctx context.Context, schedule string, count int) ([]time.Time, error) {
-	parsed, err := cronParser.Parse(schedule)
+	parsed, err := parseJobSchedule(schedule)
 	if err != nil {
 		return nil, &FieldError{Field: "schedule", Message: "invalid cron expression: " + err.Error()}
 	}
@@ -175,7 +195,7 @@ func (s *Service) JobSchedulePreview(ctx context.Context, schedule string, count
 		return nil, err
 	}
 	out := make([]time.Time, 0, count)
-	at := s.Now().In(location(settings))
+	at := s.Now().In(jobLocation(settings))
 	for range count {
 		if at = parsed.Next(at); at.IsZero() {
 			break
@@ -220,14 +240,19 @@ func (s *Service) SchedulerTick(ctx context.Context) {
 		slog.Warn("scheduler", "err", err)
 		return
 	}
-	now := s.Now().In(location(settings))
+	now := s.Now().In(jobLocation(settings))
 	for _, job := range jobs {
-		schedule, err := cronParser.Parse(job.Schedule)
+		schedule, err := parseJobSchedule(job.Schedule)
 		if err != nil {
 			slog.Warn("scheduler", "job", job.Kind, "err", err)
 			continue
 		}
 		s.scheduler.mu.Lock()
+		// 时区变更后丢弃旧计划，下轮按新时区计算，不补跑旧计划。
+		if s.scheduler.timezone != now.Location().String() {
+			s.scheduler.next = nil
+			s.scheduler.timezone = now.Location().String()
+		}
 		if s.scheduler.next == nil {
 			s.scheduler.next = map[string]time.Time{}
 		}
@@ -403,6 +428,7 @@ type JobView struct {
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
 	Schedule    string    `json:"schedule"`
+	Timezone    string    `json:"timezone" doc:"任务实际使用的执行时区"`
 	Default     string    `json:"default_schedule"`
 	Enabled     bool      `json:"enabled"`
 	Timeout     int       `json:"timeout"`
@@ -444,6 +470,11 @@ func (s *Service) ListJobs(ctx context.Context) ([]JobView, error) {
 		return nil, err
 	}
 	out := make([]JobView, 0, len(rows))
+	settings, err := s.loadSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	timezone := jobLocation(settings).String()
 	for _, row := range rows {
 		kind := jobTypeOf(row.Kind)
 		if kind == nil {
@@ -452,6 +483,7 @@ func (s *Service) ListJobs(ctx context.Context) ([]JobView, error) {
 		view := JobView{
 			ID: row.ID, Kind: row.Kind, Name: kind.Name, Description: kind.Description, Schedule: row.Schedule, Default: kind.Schedule,
 			Enabled: row.Enabled != 0, Timeout: int(row.Timeout), Params: kind.Params, HasKeep: kind.Params.Keep > 0, NextRuns: []time.Time{},
+			Timezone: timezone,
 		}
 		_ = json.Unmarshal([]byte(row.Params), &view.Params)
 		if view.Params.Passphrase != "" {
@@ -677,7 +709,7 @@ func runDepsUpgradeJob(ctx context.Context, s *Service, _ JobParams, logf Logf) 
 		logf("未开启自动升级")
 		return nil
 	}
-	if !inWindow(s.Now().In(location(settings)), settings.Deps.WindowStart, settings.Deps.WindowEnd) {
+	if !inWindow(s.Now().In(jobLocation(settings)), settings.Deps.WindowStart, settings.Deps.WindowEnd) {
 		logf("不在维护时间窗内（%s–%s）", settings.Deps.WindowStart, settings.Deps.WindowEnd)
 		return nil
 	}

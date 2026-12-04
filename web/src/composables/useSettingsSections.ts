@@ -79,7 +79,7 @@ export const sectionEffects: Record<SettingsSectionName, SectionEffect> = {
  * 动态生成的标签（依赖源、端口池）在这里展开列出。
  */
 export const sectionSearch: Record<SettingsSectionName, { title: string; fields: string[]; keywords: string[] }> = {
-  basic: { title: '基本', fields: ['对外地址', '内网节点地址', '面板地址', '时区'], keywords: ['external host', 'internal host', 'lan', 'panel url', 'timezone'] },
+  basic: { title: '基本', fields: ['对外地址', '内网节点地址', '面板地址', '时区', '定时任务时区'], keywords: ['external host', 'internal host', 'lan', 'panel url', 'timezone', 'cron'] },
   security: { title: '安全', fields: ['公开入站必须设密码'], keywords: ['公开入站必须认证', '无认证入站', '认证'] },
   subscription: {
     title: '订阅',

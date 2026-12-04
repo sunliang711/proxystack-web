@@ -23,6 +23,7 @@ type BasicSettings struct {
 	ExternalHost string `json:"external_host"`
 	InternalHost string `json:"internal_host,omitempty"`
 	Timezone     string `json:"timezone"`
+	CronTimezone string `json:"cron_timezone"`
 	PanelURL     string `json:"panel_url,omitempty"`
 }
 

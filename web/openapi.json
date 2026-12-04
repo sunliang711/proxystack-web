@@ -623,6 +623,10 @@
       "BasicSettings": {
         "additionalProperties": false,
         "properties": {
+          "cron_timezone": {
+            "description": "定时任务执行时区，留空时沿用基本时区",
+            "type": "string"
+          },
           "external_host": {
             "description": "订阅节点默认 server，域名或 IP",
             "type": "string"
@@ -2478,6 +2482,10 @@
           "timeout": {
             "format": "int64",
             "type": "integer"
+          },
+          "timezone": {
+            "description": "任务实际使用的执行时区",
+            "type": "string"
           }
         },
         "required": [
@@ -2486,6 +2494,7 @@
           "name",
           "description",
           "schedule",
+          "timezone",
           "default_schedule",
           "enabled",
           "timeout",

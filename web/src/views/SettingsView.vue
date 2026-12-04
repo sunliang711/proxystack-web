@@ -96,6 +96,7 @@ const tabLabel = (name: SettingsTab, label: string) => () => {
 const timezones = (Intl as unknown as { supportedValuesOf(key: string): string[] })
   .supportedValuesOf('timeZone')
   .map((tz) => ({ label: tz, value: tz }))
+timezones.unshift({ label: 'UTC', value: 'UTC' })
 
 const pools: { key: PoolKey; label: string }[] = [
   { key: 'xray_inbound', label: 'Xray 入站' },
@@ -337,9 +338,12 @@ async function save() {
             <NFormItem label="时区" v-bind="f('basic.timezone', '流量统计的日、月边界按此时区计算')">
               <NSelect v-model:value="form.basic.timezone" :options="timezones" filterable />
             </NFormItem>
+            <NFormItem label="定时任务时区" v-bind="f('basic.cron_timezone', '任务触发、未来执行时间和依赖维护时间窗按此时区计算；保存后自动生效，留空时沿用上方时区')">
+              <NSelect v-model:value="form.basic.cron_timezone" :options="[{ label: '沿用基本时区', value: '' }, ...timezones]" filterable />
+            </NFormItem>
           </SettingsSection>
           <SettingsSection v-show="sectionShown('pause')" title="停服时段" name="pause">
-            <NFormItem label="每日停服时段" v-bind="f('traffic.pause_windows', '时段内自动暂停用户，结束后自动恢复；按上方的时区计算，可跨零点。用户可在详情页改用自己的时段或不受限制。留空表示不停服')">
+            <NFormItem label="每日停服时段" v-bind="f('traffic.pause_windows', '时段内自动暂停用户，结束后自动恢复；按基本时区计算，可跨零点。用户可在详情页改用自己的时段或不受限制。留空表示不停服')">
               <PauseWindowsInput :value="form.traffic.pause_windows ?? []" @update:value="(v: string[]) => (form.traffic.pause_windows = v)" />
             </NFormItem>
             <NFormItem label="暂停时断开现有连接" v-bind="f('traffic.disconnect_on_pause', '停服时段、每日阈值、额度和到期等自动暂停生效后，重启引用了被暂停用户的 stack 的 xray，切断已建立的连接；同一 stack 上其他用户的连接会被短暂中断')">
@@ -592,7 +596,7 @@ async function save() {
             <NFormItem label="自动升级 mihomo">
               <NSwitch v-model:value="form.deps.auto_upgrade_mihomo" />
             </NFormItem>
-            <NFormItem label="维护时间窗" v-bind="f('deps.window_start')">
+            <NFormItem label="维护时间窗" v-bind="f('deps.window_start', '按定时任务时区计算')">
               <div class="range-inputs">
                 <NTimePicker :value="timeValue(form.deps.window_start)" format="HH:mm" @update:value="(v) => (form.deps.window_start = timeText(v))" />
                 <span>—</span>

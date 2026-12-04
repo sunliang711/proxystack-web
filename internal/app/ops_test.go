@@ -134,6 +134,9 @@ func TestMigrationPackageRestoresAnotherInstance(t *testing.T) {
 	sourceDoc, err := source.svc.LoadConfig(ctx)
 	require.NoError(t, err)
 	sourceToken := sourceDoc.Users[0].SubToken
+	sourceDoc.Settings.Basic.CronTimezone = "UTC"
+	_, err = source.svc.UpdateSettings(ctx, source.actor, *sourceDoc.Settings)
+	require.NoError(t, err)
 	skJob := jobNamed(t, source, app.JobSafekeep)
 	require.NoError(t, source.svc.UpdateJob(ctx, source.actor, skJob.ID, app.JobUpdate{
 		Schedule: "30 4 * * *",
@@ -211,6 +214,7 @@ func TestMigrationPackageRestoresAnotherInstance(t *testing.T) {
 	require.Equal(t, 450, doc.Safekeep.Timeout)
 	require.Empty(t, doc.Users[0].Note, "user data comes from the package")
 	require.Equal(t, "203.0.113.9", doc.Settings.Basic.ExternalHost)
+	require.Equal(t, "UTC", doc.Settings.Basic.CronTimezone)
 	panel, err := store.GetPanelSettings(ctx, st.Q)
 	require.NoError(t, err)
 	require.Equal(t, targetPanel, panel, "panel settings are kept")
