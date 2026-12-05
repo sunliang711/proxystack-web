@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   NBadge, NButton, NCheckbox, NCheckboxGroup, NDynamicTags, NForm, NFormItem, NGrid, NFormItemGi, NTabPane, NTabs,
   NInput, NInputNumber, NRadioButton, NRadioGroup, NSelect, NSpace, NSpin, NSwitch, NTimePicker, NAlert, NText, NIcon,
-  useDialog, useMessage,
+  useDialog, useMessage, type SelectRenderLabel,
 } from 'naive-ui'
 import { api, emptyErrors, fieldState, MASKED, problemMessage, splitProblem, type FormErrors, type Schemas } from '../api/client'
 import { randomString } from '../util/generate'
@@ -93,10 +93,21 @@ const tabLabel = (name: SettingsTab, label: string) => () => {
   return text
 }
 
+const timezoneDate = new Date()
+/** 偏移按当前日期计算，保留夏令时以及半小时、45 分钟时区。 */
+function timezoneOption(tz: string) {
+  const offset = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'shortOffset' })
+    .formatToParts(timezoneDate).find((part) => part.type === 'timeZoneName')!.value.replace('GMT', 'UTC')
+  return { label: tz, value: tz, offset: offset === 'UTC' ? 'UTC+0' : offset }
+}
 const timezones = (Intl as unknown as { supportedValuesOf(key: string): string[] })
   .supportedValuesOf('timeZone')
-  .map((tz) => ({ label: tz, value: tz }))
-timezones.unshift({ label: 'UTC', value: 'UTC' })
+  .map(timezoneOption)
+timezones.unshift(timezoneOption('UTC'))
+const renderTimezoneLabel: SelectRenderLabel = (option) => h('div', { style: 'display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0' }, [
+  h('span', { style: 'min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap' }, String(option.label)),
+  h(NText, { depth: 3, style: 'margin-left: auto; flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; text-align: right' }, () => String(option.offset ?? '')),
+])
 
 const pools: { key: PoolKey; label: string }[] = [
   { key: 'xray_inbound', label: 'Xray 入站' },
@@ -336,7 +347,7 @@ async function save() {
               <NInput v-model:value="form.basic.panel_url" placeholder="https://panel.example.com" />
             </NFormItem>
             <NFormItem label="时区" v-bind="f('basic.timezone', '定时任务、未来执行时间、依赖维护时间窗、流量统计的日月边界和每日停服时段统一按此时区计算；保存后自动生效')">
-              <NSelect v-model:value="form.basic.timezone" :options="timezones" filterable />
+              <NSelect v-model:value="form.basic.timezone" :options="timezones" :render-label="renderTimezoneLabel" :menu-props="{ class: 'timezone-menu' }" filterable />
             </NFormItem>
           </SettingsSection>
           <SettingsSection v-show="sectionShown('pause')" title="停服时段" name="pause">
@@ -683,6 +694,7 @@ async function save() {
 </template>
 
 <style scoped>
+:global(.timezone-menu .n-base-select-option__content) { flex: 1; min-width: 0; }
 .settings-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; margin-bottom: 10px; }
 .settings-search { flex: 1 1 280px; max-width: 420px; }
 .settings-hint { display: block; margin-bottom: 12px; font-size: 13px; }
