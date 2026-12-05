@@ -18,14 +18,14 @@ func TestSchedulerTimezoneChange(t *testing.T) {
 	doc, err := h.svc.LoadConfig(ctx)
 	require.NoError(t, err)
 	h.now = time.Date(2026, 12, 4, 2, 59, 50, 0, time.UTC)
-	doc.Settings.Basic.CronTimezone = "UTC"
+	doc.Settings.Basic.Timezone = "UTC"
 	_, err = h.svc.UpdateSettings(ctx, h.actor, *doc.Settings)
 	require.NoError(t, err)
 	h.svc.SchedulerTick(ctx)
 	h.svc.WaitJobs()
 
 	// 旧计划即将在 UTC 03:00 到期，切换后应等到上海时间次日 03:00。
-	doc.Settings.Basic.CronTimezone = "Asia/Shanghai"
+	doc.Settings.Basic.Timezone = "Asia/Shanghai"
 	_, err = h.svc.UpdateSettings(ctx, h.actor, *doc.Settings)
 	require.NoError(t, err)
 	h.now = time.Date(2026, 12, 4, 3, 0, 5, 0, time.UTC)
@@ -44,7 +44,7 @@ func TestSchedulerTimezoneChange(t *testing.T) {
 	require.Len(t, runs, 1)
 	require.Equal(t, app.RunSucceeded, runs[0].Status)
 
-	// 再次检查不重复触发，保存的时区可重新读取且不改动统计时区。
+	// 再次检查不重复触发，保存的统一时区可重新读取。
 	h.svc.SchedulerTick(ctx)
 	h.svc.WaitJobs()
 	runs, err = h.svc.ListJobRuns(ctx, job.ID)
@@ -52,11 +52,10 @@ func TestSchedulerTimezoneChange(t *testing.T) {
 	require.Len(t, runs, 1)
 	loaded, err := h.svc.LoadConfig(ctx)
 	require.NoError(t, err)
-	require.Equal(t, "Asia/Shanghai", loaded.Settings.Basic.CronTimezone)
 	require.Equal(t, doc.Settings.Basic.Timezone, loaded.Settings.Basic.Timezone)
 }
 
-// TestJobTimezonePreview 验证旧配置兼容、独立时区和夏令时下的未来执行时间。
+// TestJobTimezonePreview 验证基本时区、UTC 和夏令时下的未来执行时间。
 func TestJobTimezonePreview(t *testing.T) {
 	ctx := context.Background()
 	h := newTrafficHarness(t)
@@ -66,12 +65,13 @@ func TestJobTimezonePreview(t *testing.T) {
 		name, timezone, effective string
 		at, next                  time.Time
 	}{
-		{"legacy", "", "Asia/Shanghai", time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 4, 19, 0, 0, 0, time.UTC)},
+		{"default", "Asia/Shanghai", "Asia/Shanghai", time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 4, 19, 0, 0, 0, time.UTC)},
+		{"empty", "", "UTC", time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 4, 3, 0, 0, 0, time.UTC)},
 		{"utc", "UTC", "UTC", time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 4, 3, 0, 0, 0, time.UTC)},
 		{"dst", "America/New_York", "America/New_York", time.Date(2026, 3, 7, 9, 0, 0, 0, time.UTC), time.Date(2026, 3, 8, 7, 0, 0, 0, time.UTC)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			doc.Settings.Basic.CronTimezone = tc.timezone
+			doc.Settings.Basic.Timezone = tc.timezone
 			_, err := h.svc.UpdateSettings(ctx, h.actor, *doc.Settings)
 			require.NoError(t, err)
 			h.now = tc.at
@@ -90,30 +90,30 @@ func TestJobTimezoneValidation(t *testing.T) {
 	h := newTrafficHarness(t)
 	doc, err := h.svc.LoadConfig(ctx)
 	require.NoError(t, err)
-	for _, tz := range []string{"invalid/timezone", "Local", " UTC "} {
-		doc.Settings.Basic.CronTimezone = tz
+	for _, tz := range []string{"invalid/timezone", " UTC "} {
+		doc.Settings.Basic.Timezone = tz
 		_, err = h.svc.UpdateSettings(ctx, h.actor, *doc.Settings)
 		var validation *app.ValidationError
 		require.ErrorAs(t, err, &validation)
-		require.Equal(t, "basic.cron_timezone", validation.Translate()[0].Field)
+		require.Equal(t, "basic.timezone", validation.Translate()[0].Field)
 	}
 	loaded, err := h.svc.LoadConfig(ctx)
 	require.NoError(t, err)
-	require.Empty(t, loaded.Settings.Basic.CronTimezone)
+	require.Equal(t, "Asia/Shanghai", loaded.Settings.Basic.Timezone)
 	for _, expr := range []string{"TZ=UTC 0 3 * * *", "CRON_TZ=Asia/Shanghai 0 3 * * *"} {
 		_, err := h.svc.JobSchedulePreview(ctx, expr, 1)
 		require.ErrorContains(t, err, "system settings")
 	}
 }
 
-// TestUpgradeWindowUsesJobTimezone 验证任务中的维护时间窗也按任务时区判断。
-func TestUpgradeWindowUsesJobTimezone(t *testing.T) {
+// TestUpgradeWindowUsesSystemTimezone 验证任务中的维护时间窗也按系统时区判断。
+func TestUpgradeWindowUsesSystemTimezone(t *testing.T) {
 	ctx := context.Background()
 	h := newTrafficHarness(t)
 	h.now = time.Date(2026, 12, 4, 21, 0, 0, 0, time.UTC)
 	doc, err := h.svc.LoadConfig(ctx)
 	require.NoError(t, err)
-	doc.Settings.Basic.CronTimezone = "UTC"
+	doc.Settings.Basic.Timezone = "UTC"
 	doc.Settings.Deps.AutoUpgradeXray = true
 	_, err = h.svc.UpdateSettings(ctx, h.actor, *doc.Settings)
 	require.NoError(t, err)

@@ -623,10 +623,6 @@
       "BasicSettings": {
         "additionalProperties": false,
         "properties": {
-          "cron_timezone": {
-            "description": "定时任务执行时区，留空时沿用基本时区",
-            "type": "string"
-          },
           "external_host": {
             "description": "订阅节点默认 server，域名或 IP",
             "type": "string"
@@ -640,7 +636,7 @@
             "type": "string"
           },
           "timezone": {
-            "description": "流量统计周期边界使用的时区",
+            "description": "定时任务、维护时间窗、流量统计周期和停服时段使用的时区",
             "type": "string"
           }
         },

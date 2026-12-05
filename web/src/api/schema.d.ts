@@ -2371,15 +2371,13 @@ export interface components {
             size: number;
         };
         BasicSettings: {
-            /** @description 定时任务执行时区，留空时沿用基本时区 */
-            cron_timezone?: string;
             /** @description 订阅节点默认 server，域名或 IP */
             external_host: string;
             /** @description 授权用户的内网节点 server，域名或 IP */
             internal_host?: string;
             /** @description 面板经 nginx 访问的地址，用于通知邮件中的链接 */
             panel_url: string;
-            /** @description 流量统计周期边界使用的时区 */
+            /** @description 定时任务、维护时间窗、流量统计周期和停服时段使用的时区 */
             timezone: string;
         };
         BlockDomainInputBody: {

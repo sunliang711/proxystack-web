@@ -166,16 +166,6 @@ type schedulerState struct {
 // cronParser 解析五段式 cron 表达式。
 var cronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
 
-// jobLocation 返回任务时区；旧配置留空时沿用基本时区。
-func jobLocation(settings configdoc.Settings) *time.Location {
-	if tz := settings.Basic.CronTimezone; tz != "" {
-		if loc, err := time.LoadLocation(tz); err == nil {
-			return loc
-		}
-	}
-	return location(settings)
-}
-
 // parseJobSchedule 防止表达式中的时区覆盖系统设置。
 func parseJobSchedule(schedule string) (cron.Schedule, error) {
 	if strings.Contains(schedule, "TZ=") {
@@ -195,7 +185,7 @@ func (s *Service) JobSchedulePreview(ctx context.Context, schedule string, count
 		return nil, err
 	}
 	out := make([]time.Time, 0, count)
-	at := s.Now().In(jobLocation(settings))
+	at := s.Now().In(location(settings))
 	for range count {
 		if at = parsed.Next(at); at.IsZero() {
 			break
@@ -240,7 +230,7 @@ func (s *Service) SchedulerTick(ctx context.Context) {
 		slog.Warn("scheduler", "err", err)
 		return
 	}
-	now := s.Now().In(jobLocation(settings))
+	now := s.Now().In(location(settings))
 	for _, job := range jobs {
 		schedule, err := parseJobSchedule(job.Schedule)
 		if err != nil {
@@ -474,7 +464,7 @@ func (s *Service) ListJobs(ctx context.Context) ([]JobView, error) {
 	if err != nil {
 		return nil, err
 	}
-	timezone := jobLocation(settings).String()
+	timezone := location(settings).String()
 	for _, row := range rows {
 		kind := jobTypeOf(row.Kind)
 		if kind == nil {
@@ -709,7 +699,7 @@ func runDepsUpgradeJob(ctx context.Context, s *Service, _ JobParams, logf Logf) 
 		logf("未开启自动升级")
 		return nil
 	}
-	if !inWindow(s.Now().In(jobLocation(settings)), settings.Deps.WindowStart, settings.Deps.WindowEnd) {
+	if !inWindow(s.Now().In(location(settings)), settings.Deps.WindowStart, settings.Deps.WindowEnd) {
 		logf("不在维护时间窗内（%s–%s）", settings.Deps.WindowStart, settings.Deps.WindowEnd)
 		return nil
 	}

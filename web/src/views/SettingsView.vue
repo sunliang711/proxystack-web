@@ -335,11 +335,8 @@ async function save() {
             <NFormItem label="面板地址" v-bind="f('basic.panel_url', '经 nginx 访问面板的地址，用于通知邮件中的链接')">
               <NInput v-model:value="form.basic.panel_url" placeholder="https://panel.example.com" />
             </NFormItem>
-            <NFormItem label="时区" v-bind="f('basic.timezone', '流量统计的日、月边界按此时区计算')">
+            <NFormItem label="时区" v-bind="f('basic.timezone', '定时任务、未来执行时间、依赖维护时间窗、流量统计的日月边界和每日停服时段统一按此时区计算；保存后自动生效')">
               <NSelect v-model:value="form.basic.timezone" :options="timezones" filterable />
-            </NFormItem>
-            <NFormItem label="定时任务时区" v-bind="f('basic.cron_timezone', '任务触发、未来执行时间和依赖维护时间窗按此时区计算；保存后自动生效，留空时沿用上方时区')">
-              <NSelect v-model:value="form.basic.cron_timezone" :options="[{ label: '沿用基本时区', value: '' }, ...timezones]" filterable />
             </NFormItem>
           </SettingsSection>
           <SettingsSection v-show="sectionShown('pause')" title="停服时段" name="pause">
@@ -596,7 +593,7 @@ async function save() {
             <NFormItem label="自动升级 mihomo">
               <NSwitch v-model:value="form.deps.auto_upgrade_mihomo" />
             </NFormItem>
-            <NFormItem label="维护时间窗" v-bind="f('deps.window_start', '按定时任务时区计算')">
+            <NFormItem label="维护时间窗" v-bind="f('deps.window_start', '按系统设置的时区计算')">
               <div class="range-inputs">
                 <NTimePicker :value="timeValue(form.deps.window_start)" format="HH:mm" @update:value="(v) => (form.deps.window_start = timeText(v))" />
                 <span>—</span>

@@ -238,11 +238,6 @@ func validateSettings(issues *Issues, doc *Document, settings Settings) {
 			issues.add("settings.basic.timezone", "unknown time zone")
 		}
 	}
-	if tz := settings.Basic.CronTimezone; tz != "" {
-		if _, err := time.LoadLocation(tz); err != nil || tz == "Local" {
-			issues.add("settings.basic.cron_timezone", "unknown IANA time zone")
-		}
-	}
 	if settings.Basic.PanelURL != "" {
 		parsed, err := url.Parse(settings.Basic.PanelURL)
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" {
