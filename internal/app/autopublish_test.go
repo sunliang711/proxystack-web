@@ -211,3 +211,41 @@ func TestAutoPublish(t *testing.T) {
 	require.Zero(t, status.AutoPublishTargets)
 	require.True(t, status.Pending)
 }
+
+func TestAutoPublishIncludesExternalSubscriptionTargets(t *testing.T) {
+	ctx := context.Background()
+	h := newRuntimeHarness(t)
+	fake := &publishClientFake{}
+	h.svc.SubPublisher = fake
+
+	_, err := h.svc.GenerateSSHPublishIdentity(ctx, h.actor)
+	require.NoError(t, err)
+	setup, err := h.svc.CreatePublishTarget(ctx, h.actor, publishTargetInput("nomad", "aliyun.example.com"))
+	require.NoError(t, err)
+
+	h.svc.SubDeployer = &deployClientFake{inspect: &subpublish.DeployStatus{
+		State: "external", Version: "v1.0.5", ServiceActive: true,
+	}}
+	_, err = h.svc.InspectPublishTargetDeploy(ctx, h.actor, setup.Target.ID)
+	require.NoError(t, err)
+	ids, err := h.svc.AutoPublishTargets(ctx)
+	require.NoError(t, err)
+	require.Empty(t, ids, "untested external target is not ready")
+
+	_, err = h.svc.TestPublishTarget(ctx, h.actor, setup.Target.ID)
+	require.NoError(t, err)
+	ids, err = h.svc.AutoPublishTargets(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []int64{setup.Target.ID}, ids)
+
+	taskID, err := h.svc.AutoPublish(ctx)
+	require.NoError(t, err)
+	require.NotZero(t, taskID)
+	task := h.waitTask(t, taskID)
+	require.Equal(t, app.TaskSucceeded, task.Status, task.Error)
+
+	targets, err := h.svc.ListPublishTargets(ctx)
+	require.NoError(t, err)
+	require.Len(t, targets, 1)
+	require.Equal(t, int64(1), targets[0].LastSequence)
+}

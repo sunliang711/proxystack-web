@@ -190,7 +190,7 @@ function targetNextStep(target: PublishTarget) {
   const next = nextStepOf(target)
   if (next === 'inspect') return '先检测部署'
   if (next === 'deploy') return '先完成部署'
-  if (next === 'test') return '先完成部署后的测试'
+  if (next === 'test') return target.deploy_state === 'external' ? '先配置 Secret 并测试' : '先完成部署后的测试'
   return '可签发'
 }
 

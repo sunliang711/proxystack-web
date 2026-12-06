@@ -58,3 +58,16 @@ test('停用的订阅端不参与判定', () => {
   const flow = publishFlow({ identity: true, targets: [target({ enabled: false, deploy_state: 'installed' })], bundlePending: false })
   assert.equal(flow.current.key, 'target')
 })
+
+test('外部部署的订阅端跳过部署步骤，测试通过后即可签发', () => {
+  const untested = target({ deploy_state: 'external', last_deploy_at: '2026-11-02T00:00:00Z' })
+  assert.equal(targetReady(untested), false)
+  const flow = publishFlow({ identity: true, targets: [untested], bundlePending: false })
+  assert.equal(flow.current.key, 'test')
+  assert.match(flow.current.detail, /配置发布 Secret/)
+
+  const tested = { ...untested, last_test_at: '2026-11-03T00:00:00Z' }
+  assert.equal(targetReady(tested), true)
+  const readyFlow = publishFlow({ identity: true, targets: [tested], bundlePending: false })
+  assert.equal(readyFlow.current.key, 'publish')
+})

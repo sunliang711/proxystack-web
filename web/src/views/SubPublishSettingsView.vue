@@ -11,7 +11,7 @@ import { api, MASKED, problemMessage, saveBlob } from '../api/client'
 import CopyableCode from '../components/CopyableCode.vue'
 import PublishFlowBar from '../components/PublishFlowBar.vue'
 import { formatTime } from '../util/format'
-import { hasTime, targetNextStep, testedAfterDeploy, type FlowStepKey, type PublishTargetState } from '../util/subPublish'
+import { hasTime, targetDeployed, targetNextStep, testedAfterDeploy, type FlowStepKey, type PublishTargetState } from '../util/subPublish'
 
 interface SSHIdentity {
   configured: boolean
@@ -290,9 +290,13 @@ async function inspectDeploy(target: PublishTarget) {
     await load()
     return
   }
-  message.success(`部署环境正常：${data.os}/${data.arch}，状态 ${data.state}`)
-  if (!data.gzip) {
-    message.warning('订阅端没有 gzip 命令，部署时将不压缩上传程序。安装 gzip 可把上传量减少约六成：apt install gzip（Debian/Ubuntu）或 dnf install gzip（RHEL 系）', { duration: 12000, closable: true })
+  if (data.state === 'external') {
+    message.success(`检测到外部部署的订阅端${data.version ? `（${data.version}）` : ''}，请先配置发布 Secret 再测试`)
+  } else {
+    message.success(`部署环境正常：${data.os}/${data.arch}，状态 ${data.state}`)
+    if (!data.gzip) {
+      message.warning('订阅端没有 gzip 命令，部署时将不压缩上传程序。安装 gzip 可把上传量减少约六成：apt install gzip（Debian/Ubuntu）或 dnf install gzip（RHEL 系）', { duration: 12000, closable: true })
+    }
   }
   await load()
 }
@@ -333,7 +337,8 @@ const removing = ref(false)
 const sharedHost = (target: PublishTarget) => targets.value.find((candidate) =>
   candidate.id !== target.id && candidate.ssh_host.toLowerCase() === target.ssh_host.toLowerCase() && candidate.ssh_port === target.ssh_port)
 const removalShared = computed(() => (removal.value ? sharedHost(removal.value.target) : undefined))
-const willUninstall = computed(() => removal.value?.mode === 'uninstall' || alsoUninstall.value)
+const removalExternal = computed(() => removal.value?.target.deploy_state === 'external')
+const willUninstall = computed(() => !removalExternal.value && (removal.value?.mode === 'uninstall' || alsoUninstall.value))
 const willDelete = computed(() => removal.value?.mode === 'delete' || alsoDelete.value)
 const removalReady = computed(() => !willUninstall.value || (!removalShared.value && removalConfirm.value === removal.value?.target.name))
 function openRemoval(target: PublishTarget, mode: 'uninstall' | 'delete') {
@@ -407,8 +412,9 @@ const nextStep = (row: PublishTarget) => targetNextStep(row)
 
 const dialog = useDialog()
 function moreOptions(row: PublishTarget): DropdownOption[] {
+  const external = row.deploy_state === 'external'
   return [
-    { key: 'rollback', label: row.previous_version ? `回滚到 ${row.previous_version}` : '回滚（没有可回滚的版本）', disabled: !row.previous_version },
+    { key: 'rollback', label: external ? '回滚（外部部署不支持）' : row.previous_version ? `回滚到 ${row.previous_version}` : '回滚（没有可回滚的版本）', disabled: external || !row.previous_version },
     { key: 'view-secret', label: '查看 Secret' },
     { key: 'rotate-secret', label: '轮换 Secret' },
     { type: 'divider', key: 'd1' },
@@ -416,8 +422,8 @@ function moreOptions(row: PublishTarget): DropdownOption[] {
     { key: 'instructions', label: '配置说明' },
     { type: 'divider', key: 'd2' },
     {
-      key: 'uninstall', label: sharedHost(row) ? '卸载订阅服务（与其他订阅端共用主机）' : '卸载订阅服务',
-      disabled: !!sharedHost(row), props: { style: 'color: var(--ps-danger)' },
+      key: 'uninstall', label: external ? '卸载订阅服务（外部部署不支持）' : sharedHost(row) ? '卸载订阅服务（与其他订阅端共用主机）' : '卸载订阅服务',
+      disabled: external || !!sharedHost(row), props: { style: 'color: var(--ps-danger)' },
     },
     { key: 'delete', label: '删除订阅端', props: { style: 'color: var(--ps-danger)' } },
   ]
@@ -435,8 +441,17 @@ function onMore(row: PublishTarget, key: string) {
   else if (key === 'delete') openRemoval(row, 'delete')
 }
 
+function deployStateLabel(state?: string) {
+  if (state === 'external') return 'external（外部部署）'
+  return state || '尚未检测'
+}
+
 function workflowState(row: PublishTarget) {
-  if (!row.deploy_state) return { label: '第 1 步：检测部署', type: 'warning' as const, detail: '先确认 SSH、系统和 sudo' }
+  if (!row.deploy_state) return { label: '第 1 步：检测部署', type: 'warning' as const, detail: '先确认 SSH、系统和 sudo，或识别外部部署' }
+  if (row.deploy_state === 'external') {
+    if (!testedAfterDeploy(row)) return { label: '第 3 步：配置 Secret 并测试', type: 'warning' as const, detail: '外部部署不由管理端安装，先「查看 Secret」配置到订阅端再测试' }
+    return { label: '外部部署已就绪', type: 'success' as const, detail: '测试已通过，下一步：第 5 步签发订阅包' }
+  }
   if (row.deploy_state !== 'installed') return { label: '第 2 步：部署', type: 'warning' as const, detail: `当前状态：${row.deploy_state}` }
   if (!testedAfterDeploy(row)) return { label: '第 3 步：测试', type: 'warning' as const, detail: '部署完成后验证转发和 Secret' }
   return { label: '第 4 步：配置发布 Secret（已自动完成）', type: 'success' as const, detail: 'SSH 部署已配置 Secret，下一步：第 5 步签发订阅包' }
@@ -469,7 +484,7 @@ const columns: DataTableColumns<PublishTarget> = [
   {
     title: '部署状态', key: 'deploy_state', minWidth: 180,
     render: (row) => h(NSpace, { vertical: true, size: 2 }, () => [
-      row.deploy_state ? `${row.deploy_state}${row.current_version ? ` · ${row.current_version}` : ''}` : '尚未检测',
+      `${deployStateLabel(row.deploy_state)}${row.current_version ? ` · ${row.current_version}` : ''}`,
       row.previous_version ? h(NText, { depth: 3 }, () => `可回滚：${row.previous_version}`) : null,
       row.last_deploy_error ? h(NText, { type: 'error' }, () => row.last_deploy_error) : null,
     ]),
@@ -487,13 +502,17 @@ const columns: DataTableColumns<PublishTarget> = [
     title: '操作', key: 'actions', width: 380, fixed: 'right',
     render: (row) => {
       const next = nextStep(row)
+      const external = row.deploy_state === 'external'
+      const deployButton = external
+        ? h(NButton, { size: 'small', disabled: true, title: '外部部署不由管理端部署或更新' }, () => '部署')
+        : h(NPopconfirm, { onPositiveClick: () => deploy(row) }, {
+            trigger: () => h(NButton, { size: 'small', type: next === 'deploy' ? 'primary' : 'default', loading: deploying.value === row.id }, () => row.deploy_state === 'installed' ? '更新' : '部署'),
+            default: () => row.deploy_state === 'installed' ? '将检查最新稳定版：有新版本时通过 SSH 更新订阅端，已是最新时只同步发布 Secret。继续？' : '将下载最新稳定版并通过 SSH 部署订阅端，继续？',
+          })
       return h(NSpace, { size: 4, wrap: false }, () => [
         h(NButton, { size: 'small', type: next === 'inspect' ? 'primary' : 'default', loading: inspecting.value === row.id, onClick: () => inspectDeploy(row) }, () => '检测部署'),
-        h(NPopconfirm, { onPositiveClick: () => deploy(row) }, {
-          trigger: () => h(NButton, { size: 'small', type: next === 'deploy' ? 'primary' : 'default', loading: deploying.value === row.id }, () => row.deploy_state === 'installed' ? '更新' : '部署'),
-          default: () => row.deploy_state === 'installed' ? '将检查最新稳定版：有新版本时通过 SSH 更新订阅端，已是最新时只同步发布 Secret。继续？' : '将下载最新稳定版并通过 SSH 部署订阅端，继续？',
-        }),
-        h(NButton, { size: 'small', type: next === 'test' ? 'primary' : 'default', disabled: row.deploy_state !== 'installed', loading: testing.value === row.id, onClick: () => test(row), title: row.deploy_state === 'installed' ? '' : '先完成订阅端部署' }, () => '测试'),
+        deployButton,
+        h(NButton, { size: 'small', type: next === 'test' ? 'primary' : 'default', disabled: !targetDeployed(row), loading: testing.value === row.id, onClick: () => test(row), title: targetDeployed(row) ? '' : '先完成订阅端部署或外部部署检测' }, () => '测试'),
         h(NButton, { size: 'small', onClick: () => open(row) }, () => '编辑'),
         h(NDropdown, { trigger: 'click', placement: 'bottom-end', options: moreOptions(row), onSelect: (key: string) => onMore(row, key) }, () =>
           h(NButton, { size: 'small', iconPlacement: 'right', loading: rollingBack.value === row.id || viewingSecret.value === row.id }, {
@@ -548,7 +567,7 @@ function hostKeyCommand(algorithm: string) {
       </template>
       <NAlert type="info" :bordered="false" style="margin-bottom: 12px">
         管理端按需建立 SSH 正向转发，远端主机固定为 127.0.0.1。每个订阅端使用独立发布 Secret，测试会依次检查 SSH、转发、订阅端健康状态和发布鉴权。
-        每个订阅端依次经过 1 检测部署 → 2 部署 → 3 测试 → 4 配置发布 Secret → 5 签发订阅包。通过 SSH 安装或更新时，第 4 步由管理端在部署完成后自动执行；离线安装时，先安装二进制，再从“查看 Secret”弹窗查看并执行命令。只有部署完成且部署后的测试通过，目标才可在“发布订阅包”页面选择并签发。
+        每个订阅端依次经过 1 检测部署 → 2 部署 → 3 测试 → 4 配置发布 Secret → 5 签发订阅包。通过 SSH 安装或更新时，第 4 步由管理端在部署完成后自动执行；通过 Nomad、容器等外部方式运行的订阅端，点击“检测部署”会自动识别为外部部署（无需 sudo），从“查看 Secret”弹窗配置后即可测试并发布。只有部署完成（含外部部署）且测试通过，目标才可在“发布订阅包”页面选择并签发。
       </NAlert>
       <NDataTable :loading="loading" :columns="columns" :data="targets" :scroll-x="1430" size="small" />
     </NCard>
@@ -610,13 +629,16 @@ function hostKeyCommand(algorithm: string) {
     <NSpace v-if="removal" vertical :size="12">
       <NText depth="3">
         {{ removal.target.ssh_user }}@{{ removal.target.ssh_host }}:{{ removal.target.ssh_port }} ·
-        {{ removal.target.deploy_state ? `${removal.target.deploy_state}${removal.target.current_version ? ` · ${removal.target.current_version}` : ''}` : '部署状态尚未检测' }}
+        {{ removal.target.deploy_state ? `${deployStateLabel(removal.target.deploy_state)}${removal.target.current_version ? ` · ${removal.target.current_version}` : ''}` : '部署状态尚未检测' }}
       </NText>
       <template v-if="removal.mode === 'delete'">
         <NText>删除管理端保存的这个订阅端配置，删除后会下载一份远端清理说明。</NText>
-        <NCheckbox v-model:checked="alsoUninstall" :disabled="!!removalShared">同时卸载远端订阅服务</NCheckbox>
+        <NCheckbox v-model:checked="alsoUninstall" :disabled="!!removalShared || removalExternal">同时卸载远端订阅服务</NCheckbox>
       </template>
-      <NAlert v-if="removalShared" type="warning" :bordered="false">
+      <NAlert v-if="removalExternal" type="info" :bordered="false">
+        该订阅端为外部部署，不由管理端卸载；此处只会删除管理端保存的配置。
+      </NAlert>
+      <NAlert v-else-if="removalShared" type="warning" :bordered="false">
         订阅端 {{ removalShared.name }} 位于同一台主机，共用同一个安装目录，不能在面板中卸载。请先删除其中一个订阅端，或在主机上手动卸载。
       </NAlert>
       <NAlert v-else-if="willUninstall" type="error" :bordered="false" title="卸载将通过 SSH 删除">
@@ -655,9 +677,9 @@ function hostKeyCommand(algorithm: string) {
             <NText depth="3">命令会先执行 <NText code>sshd -t</NText>，校验通过后再 reload SSH 服务；如果系统服务名是 <NText code>sshd</NText>，将最后的 <NText code>ssh</NText> 替换为 <NText code>sshd</NText>。</NText>
           </NSpace>
         </NStep>
-        <NStep title="允许非交互部署">
+        <NStep title="允许非交互部署（仅管理端 SSH 部署需要）">
           <CopyableCode :value="sudoSetupCommand(provisioning.target.ssh_user)" language="bash" />
-          <NText depth="3">部署检测要求 <NText code>sudo -n /bin/true</NText> 成功。root 用户不需要此步骤。</NText>
+          <NText depth="3">使用管理端 SSH 安装或更新时，部署检测要求 <NText code>sudo -n /bin/true</NText> 成功（root 用户不需要）。使用 Nomad、容器等外部方式部署订阅端时可跳过此步，只配置上面的公钥与端口转发即可。</NText>
         </NStep>
         <NStep title="核对 Host Key 并测试">
           <NText>在订阅端本机执行 <NText code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256</NText>，通过独立渠道核对配置的指纹，再回到目标列表点击“测试”。其他 Host Key 算法请改用对应的公钥文件。</NText>

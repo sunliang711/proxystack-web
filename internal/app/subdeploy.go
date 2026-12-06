@@ -101,6 +101,10 @@ func (s *Service) DeployPublishTarget(ctx context.Context, actor Actor, id int64
 		s.releaseSubDeploy(id)
 		return 0, err
 	}
+	if target.DeployState == "external" {
+		s.releaseSubDeploy(id)
+		return 0, &FieldError{Field: "id", Message: "外部部署的订阅端不由管理端部署或更新；如需改由管理端接管，请先停止外部服务并重新检测部署"}
+	}
 	taskID, err := s.startTask("subscription-deploy", "部署订阅端 "+target.Name, actor.Name, func(ctx context.Context, logf Logf) (runErr error) {
 		defer s.releaseSubDeploy(id)
 		ctx, cancel := context.WithTimeout(ctx, subDeployTimeout)
@@ -116,6 +120,10 @@ func (s *Service) DeployPublishTarget(ctx context.Context, actor Actor, id int64
 			return err
 		}
 		logf("Remote platform: %s/%s; deployment state: %s", status.OS, status.Arch, status.State)
+		if status.State == "external" {
+			_ = s.updateDeployTargetState(ctx, target, status, "")
+			return errors.New("external subscription server is not managed by the panel; stop it and re-inspect before deploying")
+		}
 		doc, err := s.LoadConfig(ctx)
 		if err != nil {
 			return err
@@ -195,6 +203,10 @@ func (s *Service) RollbackPublishTarget(ctx context.Context, actor Actor, id int
 	if err != nil {
 		s.releaseSubDeploy(id)
 		return 0, err
+	}
+	if target.DeployState == "external" {
+		s.releaseSubDeploy(id)
+		return 0, &FieldError{Field: "id", Message: "外部部署的订阅端不由管理端回滚"}
 	}
 	taskID, err := s.startTask("subscription-deploy", "回滚订阅端 "+target.Name, actor.Name, func(ctx context.Context, logf Logf) (runErr error) {
 		defer s.releaseSubDeploy(id)
@@ -295,6 +307,10 @@ func (s *Service) UninstallPublishTarget(ctx context.Context, actor Actor, id in
 		s.releaseSubDeploy(id)
 		return 0, err
 	}
+	if target.DeployState == "external" {
+		s.releaseSubDeploy(id)
+		return 0, &FieldError{Field: "id", Message: "外部部署的订阅端不由管理端卸载；请直接删除订阅端配置"}
+	}
 	if other := sharedSubHost(targets, target); other != "" {
 		s.releaseSubDeploy(id)
 		return 0, &FieldError{Field: "id", Message: fmt.Sprintf("订阅端 %s 与 %s 位于同一台主机，共用同一个安装目录，卸载会同时影响它；请先删除其中一个订阅端，或在主机上手动卸载", target.Name, other)}
@@ -333,7 +349,7 @@ func (s *Service) UninstallPublishTarget(ctx context.Context, actor Actor, id in
 				return err
 			}
 			action = result.Action
-		default:
+		case "retained":
 			logf("The program was already removed but data remains; downloading a release to remove it")
 			doc, err := s.LoadConfig(ctx)
 			if err != nil {
@@ -359,6 +375,11 @@ func (s *Service) UninstallPublishTarget(ctx context.Context, actor Actor, id in
 				return err
 			}
 			action = result.Action
+		case "external":
+			_ = s.updateDeployTargetState(ctx, target, status, "")
+			return errors.New("external subscription server is not managed by the panel; delete the target configuration instead")
+		default:
+			return fmt.Errorf("unexpected subscription deployment state %q", status.State)
 		}
 		removed := &subpublish.DeployStatus{OS: status.OS, Arch: status.Arch, Sudo: status.Sudo, State: "uninstalled"}
 		if err := s.updateDeployTargetState(ctx, target, removed, ""); err != nil {

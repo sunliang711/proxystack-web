@@ -1278,7 +1278,8 @@
             "enum": [
               "uninstalled",
               "retained",
-              "installed"
+              "installed",
+              "external"
             ],
             "type": "string"
           },

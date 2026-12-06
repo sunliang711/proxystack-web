@@ -2564,7 +2564,7 @@ export interface components {
             service_active: boolean;
             service_enabled: boolean;
             /** @enum {string} */
-            state: "uninstalled" | "retained" | "installed";
+            state: "uninstalled" | "retained" | "installed" | "external";
             sudo: boolean;
             version?: string;
         };

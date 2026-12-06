@@ -10,20 +10,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 )
 
-const remoteSubDir = "/opt/proxystack-web-sub"
+const (
+	remoteSubDir         = "/opt/proxystack-web-sub"
+	externalProbeTimeout = 10 * time.Second
+)
 
 // DeployStatus is the SSH deployment preflight result.
 type DeployStatus struct {
 	OS              string `json:"os"`
 	Arch            string `json:"arch"`
 	Sudo            bool   `json:"sudo"`
-	State           string `json:"state" enum:"uninstalled,retained,installed"`
+	State           string `json:"state" enum:"uninstalled,retained,installed,external"`
 	Version         string `json:"version,omitempty"`
 	PreviousVersion string `json:"previous_version,omitempty"`
 	ServiceActive   bool   `json:"service_active"`
@@ -69,7 +73,9 @@ type Deployer interface {
 	UninstallDeploy(ctx context.Context, identity Identity, target Target, binary []byte, logf Logf) (*DeployResult, error)
 }
 
-// InspectDeploy verifies platform and non-interactive privilege escalation. An uninstalled node is a valid result.
+// InspectDeploy verifies platform and non-interactive privilege escalation, and falls back to probing
+// the loopback subscription health endpoint over SSH forwarding so externally managed servers
+// (such as Nomad or container deployments) are recognized without requiring systemd or sudo.
 func (SSHClient) InspectDeploy(ctx context.Context, identity Identity, target Target) (*DeployStatus, error) {
 	stages := []Stage{}
 	connection, err := connect(ctx, identity, target, &stages)
@@ -77,14 +83,29 @@ func (SSHClient) InspectDeploy(ctx context.Context, identity Identity, target Ta
 		return nil, err
 	}
 	defer connection.Close()
-	osName, err := runSSHCommand(ctx, connection.client, "uname -s", nil)
+
+	status, inspectErr := inspectManagedDeploy(ctx, connection.client, target)
+	if inspectErr == nil && status.State == "installed" {
+		return status, nil
+	}
+	if external, ok := inspectExternalSub(ctx, connection.client, target, status); ok {
+		return external, nil
+	}
+	if inspectErr != nil {
+		return nil, inspectErr
+	}
+	return status, nil
+}
+
+func inspectManagedDeploy(ctx context.Context, client *ssh.Client, target Target) (*DeployStatus, error) {
+	osName, err := runSSHCommand(ctx, client, "uname -s", nil)
 	if err != nil {
 		return nil, errors.New("remote operating system detection failed")
 	}
 	if strings.TrimSpace(string(osName)) != "Linux" {
 		return nil, errors.New("subscription deployment requires Linux")
 	}
-	archOutput, err := runSSHCommand(ctx, connection.client, "uname -m", nil)
+	archOutput, err := runSSHCommand(ctx, client, "uname -m", nil)
 	if err != nil {
 		return nil, errors.New("remote architecture detection failed")
 	}
@@ -92,26 +113,26 @@ func (SSHClient) InspectDeploy(ctx context.Context, identity Identity, target Ta
 	if err != nil {
 		return nil, err
 	}
-	if _, err := runSSHCommand(ctx, connection.client, privilegedCommand(target, "/bin/true"), nil); err != nil {
+	if _, err := runSSHCommand(ctx, client, privilegedCommand(target, "/bin/true"), nil); err != nil {
 		return nil, errors.New("SSH user does not support non-interactive sudo")
 	}
 	status := &DeployStatus{OS: "linux", Arch: arch, Sudo: true, State: "uninstalled"}
-	if status.Gzip, err = remoteHasGzip(ctx, connection.client); err != nil {
+	if status.Gzip, err = remoteHasGzip(ctx, client); err != nil {
 		return nil, fmt.Errorf("detect remote gzip: %w", err)
 	}
 	binary := remoteSubDir + "/bin/proxystack-web"
-	installed, err := runSSHTest(ctx, connection.client, privilegedCommand(target, "/usr/bin/test -x "+binary))
+	installed, err := runSSHTest(ctx, client, privilegedCommand(target, "/usr/bin/test -x "+binary))
 	if err != nil {
 		return nil, fmt.Errorf("inspect installed subscription server: %w", err)
 	}
 	if !installed {
 		marker := privilegedCommand(target, "/usr/bin/test -f "+remoteSubDir+"/.proxystack-web-sub")
 		config := privilegedCommand(target, "/usr/bin/test -f "+remoteSubDir+"/config.yaml")
-		markerExists, markerErr := runSSHTest(ctx, connection.client, marker)
+		markerExists, markerErr := runSSHTest(ctx, client, marker)
 		if markerErr != nil {
 			return nil, fmt.Errorf("inspect retained subscription marker: %w", markerErr)
 		}
-		configExists, configErr := runSSHTest(ctx, connection.client, config)
+		configExists, configErr := runSSHTest(ctx, client, config)
 		if configErr != nil {
 			return nil, fmt.Errorf("inspect retained subscription configuration: %w", configErr)
 		}
@@ -120,7 +141,7 @@ func (SSHClient) InspectDeploy(ctx context.Context, identity Identity, target Ta
 		}
 		return status, nil
 	}
-	output, err := runSSHCommand(ctx, connection.client, privilegedCommand(target, binary+" sub --dir "+remoteSubDir+" deploy inspect --json"), nil)
+	output, err := runSSHCommand(ctx, client, privilegedCommand(target, binary+" sub --dir "+remoteSubDir+" deploy inspect --json"), nil)
 	if err != nil {
 		return nil, errors.New("inspect installed subscription server failed")
 	}
@@ -137,6 +158,56 @@ func (SSHClient) InspectDeploy(ctx context.Context, identity Identity, target Ta
 	status.State, status.Version, status.PreviousVersion = remote.State, remote.Version, remote.PreviousVersion
 	status.ServiceActive, status.ServiceEnabled = remote.ServiceActive, remote.ServiceEnabled
 	return status, nil
+}
+
+type externalHealth struct {
+	Status  string         `json:"status"`
+	Version string         `json:"version"`
+	Sources []SourceHealth `json:"sources"`
+}
+
+func isSubscriptionHealth(health externalHealth) bool {
+	switch health.Status {
+	case "ok", "degraded", "unavailable":
+		return health.Sources != nil
+	default:
+		return false
+	}
+}
+
+// inspectExternalSub checks whether a proxystack-web subscription server is already serving /health on
+// 127.0.0.1:<remote_port> through SSH port forwarding.
+func inspectExternalSub(ctx context.Context, client *ssh.Client, target Target, managed *DeployStatus) (*DeployStatus, bool) {
+	httpClient := targetHTTPClient(client, target, externalProbeTimeout)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint(target, "/health"), nil)
+	if err != nil {
+		return nil, false
+	}
+	response, err := httpClient.Do(request)
+	if err != nil {
+		return nil, false
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusServiceUnavailable {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	if err != nil || len(data) > maxResponseBytes {
+		return nil, false
+	}
+	var health externalHealth
+	if err := json.Unmarshal(data, &health); err != nil || !isSubscriptionHealth(health) {
+		return nil, false
+	}
+	result := &DeployStatus{
+		State:         "external",
+		Version:       strings.TrimSpace(health.Version),
+		ServiceActive: true,
+	}
+	if managed != nil {
+		result.OS, result.Arch, result.Sudo, result.Gzip = managed.OS, managed.Arch, managed.Sudo, managed.Gzip
+	}
+	return result, true
 }
 
 // Deploy uploads a verified binary and invokes the same sub deploy apply command used for offline deployment.

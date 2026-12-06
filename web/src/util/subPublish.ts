@@ -23,15 +23,20 @@ export function testedAfterDeploy(target: PublishTargetState): boolean {
   return !hasTime(target.last_deploy_at) || Date.parse(target.last_test_at) >= Date.parse(target.last_deploy_at)
 }
 
-/** 部署完成且部署后测试通过，才可以选择并签发。 */
+/** 订阅端已就位：由管理端部署，或由外部（如 Nomad、容器）运行并经检测识别。 */
+export function targetDeployed(target: PublishTargetState): boolean {
+  return target.deploy_state === 'installed' || target.deploy_state === 'external'
+}
+
+/** 部署或外部部署检测完成且之后测试通过，才可以选择并签发。 */
 export function targetReady(target: PublishTargetState): boolean {
-  return target.deploy_state === 'installed' && testedAfterDeploy(target)
+  return targetDeployed(target) && testedAfterDeploy(target)
 }
 
 /** 单个目标的下一步操作；全部完成时返回 null。 */
 export function targetNextStep(target: PublishTargetState): 'inspect' | 'deploy' | 'test' | null {
   if (!target.deploy_state) return 'inspect'
-  if (target.deploy_state !== 'installed') return 'deploy'
+  if (!targetDeployed(target)) return 'deploy'
   return testedAfterDeploy(target) ? null : 'test'
 }
 
@@ -68,12 +73,12 @@ export interface FlowState {
  */
 export function publishFlow(input: FlowInput): FlowState {
   const enabled = input.targets.filter((target) => target.enabled)
-  const installed = enabled.filter((target) => target.deploy_state === 'installed')
+  const installed = enabled.filter(targetDeployed)
   const ready = enabled.filter(targetReady)
   const published = ready.filter((target) => target.last_sequence && hasTime(target.last_publish_at) && !target.last_publish_error)
   const publishFailed = ready.filter((target) => target.last_publish_error)
   // 部署、测试步骤优先处理离完成最近的目标。
-  const deployTarget = enabled.find((target) => target.deploy_state && target.deploy_state !== 'installed') ?? enabled.find((target) => !target.deploy_state) ?? null
+  const deployTarget = enabled.find((target) => target.deploy_state && !targetDeployed(target)) ?? enabled.find((target) => !target.deploy_state) ?? null
   const testTarget = installed.find((target) => !targetReady(target)) ?? null
 
   const raw: Array<Omit<FlowStep, 'status'> & { done: boolean; error?: boolean }> = [
@@ -95,7 +100,7 @@ export function publishFlow(input: FlowInput): FlowState {
     {
       key: 'test', title: '测试', done: ready.length > 0,
       error: !ready.length && installed.some((target) => target.last_test_error),
-      detail: ready.length ? `${ready.length} 个可签发` : testTarget?.last_test_error ? `${testTarget.name} 测试失败` : '部署后验证转发和发布 Secret',
+      detail: ready.length ? `${ready.length} 个可签发` : testTarget?.last_test_error ? `${testTarget.name} 测试失败` : testTarget?.deploy_state === 'external' ? '先配置发布 Secret，再测试转发和鉴权' : '部署后验证转发和发布 Secret',
     },
     {
       key: 'publish', title: '签发并发布', done: published.length > 0 && !input.bundlePending,

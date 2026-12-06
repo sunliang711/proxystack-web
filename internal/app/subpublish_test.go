@@ -518,3 +518,52 @@ func TestSubscriptionTargetCannotChangeOrDeployDuringOnlinePublish(t *testing.T)
 	require.False(t, targets[0].LastPublishAt.IsZero())
 	require.Equal(t, started.Sequence, targets[0].LastSequence)
 }
+
+func TestExternalSubscriptionRejectsDeployRollbackAndUninstall(t *testing.T) {
+	ctx := context.Background()
+	h := newRuntimeHarness(t)
+	_, err := h.svc.GenerateSSHPublishIdentity(ctx, h.actor)
+	require.NoError(t, err)
+	setup, err := h.svc.CreatePublishTarget(ctx, h.actor, publishTargetInput("nomad-sub", "sub-nomad.example.com"))
+	require.NoError(t, err)
+
+	fake := &deployClientFake{inspect: &subpublish.DeployStatus{
+		State: "external", Version: "v1.0.5", ServiceActive: true,
+	}}
+	h.svc.SubDeployer = fake
+
+	// 未检测前若直接发起部署或卸载，实时检测发现外部部署后必须中止并记录 external 状态，不覆盖也不卸载。
+	taskID, err := h.svc.DeployPublishTarget(ctx, h.actor, setup.Target.ID, app.SubDeployRequest{})
+	require.NoError(t, err)
+	task := h.waitTask(t, taskID)
+	require.Equal(t, app.TaskFailed, task.Status)
+	require.Contains(t, task.Error, "external subscription server")
+
+	targets, err := h.svc.ListPublishTargets(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "external", targets[0].DeployState)
+	require.Equal(t, "v1.0.5", targets[0].CurrentVersion)
+
+	// 已识别为 external 后，部署、回滚、卸载入口直接拒绝。
+	var field *app.FieldError
+	_, err = h.svc.DeployPublishTarget(ctx, h.actor, setup.Target.ID, app.SubDeployRequest{})
+	require.ErrorAs(t, err, &field)
+	require.Contains(t, field.Message, "外部部署")
+	_, err = h.svc.RollbackPublishTarget(ctx, h.actor, setup.Target.ID)
+	require.ErrorAs(t, err, &field)
+	require.Contains(t, field.Message, "外部部署")
+	_, err = h.svc.UninstallPublishTarget(ctx, h.actor, setup.Target.ID, app.SubUninstallRequest{})
+	require.ErrorAs(t, err, &field)
+	require.Contains(t, field.Message, "外部部署")
+	require.Empty(t, fake.uninstalls)
+
+	// 另建一个未检测的目标直接发起卸载，同样在实时检测识别为 external 后中止，不触发任何卸载动作。
+	other, err := h.svc.CreatePublishTarget(ctx, h.actor, publishTargetInput("nomad-sub-2", "sub-nomad-2.example.com"))
+	require.NoError(t, err)
+	taskID, err = h.svc.UninstallPublishTarget(ctx, h.actor, other.Target.ID, app.SubUninstallRequest{})
+	require.NoError(t, err)
+	task = h.waitTask(t, taskID)
+	require.Equal(t, app.TaskFailed, task.Status)
+	require.Contains(t, task.Error, "external subscription server")
+	require.Empty(t, fake.uninstalls)
+}

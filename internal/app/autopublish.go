@@ -122,9 +122,10 @@ func (s *Service) AutoPublishTargets(ctx context.Context) ([]int64, error) {
 	return ids, err
 }
 
-// targetReadyForPublish 判断订阅端是否已部署且在最近一次部署之后测试通过，与发布页面的「可签发」一致。
+// targetReadyForPublish 判断订阅端是否已就位（托管或外部部署）且在最近一次部署/检测之后测试通过，与发布页面的「可签发」一致。
 func targetReadyForPublish(target publishTargetState) bool {
-	return target.DeployState == "installed" && target.LastTestAt > 0 && target.LastTestError == "" &&
+	return (target.DeployState == "installed" || target.DeployState == "external") &&
+		target.LastTestAt > 0 && target.LastTestError == "" &&
 		target.LastTestAt >= target.LastDeployAt
 }
 
