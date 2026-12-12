@@ -2090,6 +2090,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users/{id}/daily-extra": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 设置用户今日临时额外流量 */
+        put: operations["setUserDailyExtra"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users/{id}/pause": {
         parameters: {
             query?: never;
@@ -3539,6 +3556,13 @@ export interface components {
              */
             max_expires_at: string;
         };
+        SetDailyExtraInputBody: {
+            /**
+             * Format: int64
+             * @description 今日临时额外流量（字节），0 表示清空
+             */
+            extra_bytes: number;
+        };
         Settings: {
             basic: components["schemas"]["BasicSettings"];
             defaults: components["schemas"]["DefaultsSettings"];
@@ -4129,6 +4153,8 @@ export interface components {
             auto_pauses: components["schemas"]["AutoPause"][];
             by_stack: components["schemas"]["StackDailyUsage"][];
             daily: components["schemas"]["DayUsage"][];
+            /** Format: int64 */
+            daily_extra_bytes: number;
             exempt: boolean;
             /** Format: date-time */
             next_reset: string;
@@ -8679,6 +8705,39 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    setUserDailyExtra: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetDailyExtraInputBody"];
+            };
+        };
         responses: {
             /** @description No Content */
             204: {

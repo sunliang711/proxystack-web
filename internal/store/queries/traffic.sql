@@ -24,6 +24,9 @@ ON CONFLICT (user_id, day) DO UPDATE SET up = up + excluded.up, down = down + ex
 -- name: ListUserDailyUsage :many
 SELECT * FROM user_daily_usage WHERE day = ?;
 
+-- name: GetUserDailyUsage :one
+SELECT * FROM user_daily_usage WHERE user_id = ? AND day = ?;
+
 -- name: ListStackDailyUsage :many
 SELECT stack_id, up, down
 FROM traffic_day
@@ -38,6 +41,10 @@ ON CONFLICT (user_id, day) DO UPDATE SET exempt = 1;
 
 -- name: ClearUserDailyExempt :exec
 UPDATE user_daily_usage SET exempt = 0 WHERE user_id = ? AND day = ?;
+
+-- name: SetUserDailyExtra :exec
+INSERT INTO user_daily_usage (user_id, day, extra_bytes) VALUES (?, ?, ?)
+ON CONFLICT (user_id, day) DO UPDATE SET extra_bytes = excluded.extra_bytes;
 
 -- name: DeleteUserDailyBefore :exec
 DELETE FROM user_daily_usage WHERE day < ?;

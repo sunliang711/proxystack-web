@@ -293,6 +293,66 @@ func TestDailyLimitRaiseAndRestoreClearsExempt(t *testing.T) {
 	require.Empty(t, h.pauses(t))
 }
 
+// TestDailyExtraTraffic 验证今日临时额外流量：
+// 1. 仅在每日阈值 > 0 时有效；
+// 2. 实际生效上限为「每日阈值 + 今日额外流量」，两个设置都可反复调整并立即按实际用量拦截或解除；
+// 3. 调高今日额外流量时清除当天的解除标记，次日额外流量自动归零。
+func TestDailyExtraTraffic(t *testing.T) {
+	ctx := context.Background()
+	h := newTrafficHarness(t)
+
+	// 1. 未设每日阈值（0 表示不限）时不允许设置今日额外流量；负数和未知用户也报错。
+	require.Error(t, h.svc.SetDailyExtra(ctx, h.actor, h.alice(t).ID, 500))
+	require.Error(t, h.svc.SetDailyExtra(ctx, h.actor, h.alice(t).ID, -1))
+	require.ErrorIs(t, h.svc.SetDailyExtra(ctx, h.actor, 99999, 500), app.ErrNotFound)
+
+	// 2. 设每日阈值为 1000，触发暂停后加上 500 额外流量：上限变成 1500 > 1200，立即解除。
+	h.update(t, func(u *configdoc.User) { u.DailyLimitBytes = 1000 })
+	h.use(t, 600, 600)
+	require.Equal(t, []string{app.PauseDaily}, h.pauses(t))
+	require.NoError(t, h.svc.SetDailyExtra(ctx, h.actor, h.alice(t).ID, 500))
+	require.Empty(t, h.pauses(t))
+	usage, err := h.svc.UserUsageDetail(ctx, h.alice(t).ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 500, usage.DailyExtraBytes)
+
+	// 3. 用量达到两者之和（1600 >= 1500）再次暂停；继续调高额外流量到 1000（上限 2000）立即解除；
+	// 再调小额外流量到 400（上限 1400 <= 1600）立即重新拦截。
+	h.use(t, 400, 0)
+	require.Equal(t, []string{app.PauseDaily}, h.pauses(t))
+	require.NoError(t, h.svc.SetDailyExtra(ctx, h.actor, h.alice(t).ID, 1000))
+	require.Empty(t, h.pauses(t))
+	require.NoError(t, h.svc.SetDailyExtra(ctx, h.actor, h.alice(t).ID, 400))
+	require.Equal(t, []string{app.PauseDaily}, h.pauses(t))
+
+	// 4. 两个设置都能继续调整：把每日阈值调高到 1500（总上限 1900 > 1600）立即解除，调低到 1100（总上限 1500 <= 1600）立即拦截。
+	h.update(t, func(u *configdoc.User) { u.DailyLimitBytes = 1500 })
+	require.Empty(t, h.pauses(t))
+	h.update(t, func(u *configdoc.User) { u.DailyLimitBytes = 1100 })
+	require.Equal(t, []string{app.PauseDaily}, h.pauses(t))
+
+	// 5. 先点「解除」获得今日豁免，再调高今日额外流量（400 -> 600，总上限 1700 > 1600）：
+	// 应自动清除豁免标记，继续按新上限监管，达到 1700 时再次暂停。
+	require.NoError(t, h.svc.ReleaseAutoPause(ctx, h.actor, h.alice(t).ID, app.PauseDaily))
+	require.NoError(t, h.svc.SetDailyExtra(ctx, h.actor, h.alice(t).ID, 600))
+	usage, err = h.svc.UserUsageDetail(ctx, h.alice(t).ID)
+	require.NoError(t, err)
+	require.False(t, usage.Exempt)
+	require.Empty(t, h.pauses(t))
+	h.use(t, 100, 0)
+	require.Equal(t, []string{app.PauseDaily}, h.pauses(t))
+
+	// 6. 次日：今日临时额外流量失效归零，上限回到基础每日阈值 1100。
+	h.now = h.now.Add(24 * time.Hour)
+	h.tick(t, time.Minute)
+	usage, err = h.svc.UserUsageDetail(ctx, h.alice(t).ID)
+	require.NoError(t, err)
+	require.Zero(t, usage.DailyExtraBytes)
+	require.Empty(t, h.pauses(t))
+	h.use(t, 1100, 0)
+	require.Equal(t, []string{app.PauseDaily}, h.pauses(t))
+}
+
 // TestDailyLimitNotifyOnly 验证动作为只通知时不暂停，通知一天只记录一次。
 func TestDailyLimitNotifyOnly(t *testing.T) {
 	ctx := context.Background()

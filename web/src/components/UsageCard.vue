@@ -9,6 +9,7 @@ import type { ChartSeries } from '../util/chart'
 import { useTrafficTrend } from '../composables/useTrafficTrend'
 import TrafficChart from './TrafficChart.vue'
 import EntityLink from './EntityLink.vue'
+import ByteSizeInput from './ByteSizeInput.vue'
 
 const props = defineProps<{ userId: number; dailyLimit: number; quota: number }>()
 /** 每次刷新到新的用量时通知页面，用于同步页面顶部的摘要。 */
@@ -22,10 +23,18 @@ const { data: usage, loading, error, updatedAt, refresh: load } = usePolling<Sch
   if (!data) throw new Error(problemMessage(error, '用量刷新失败'))
   return data
 })
-watch(() => props.userId, () => { stackId.value = null })
-watch(usage, (data) => { if (data) emit('update', data) })
+const extraDraft = ref(0)
+const extraDirty = ref(false)
+watch(() => props.userId, () => {
+  stackId.value = null
+  extraDirty.value = false
+  extraDraft.value = 0
+})
 watch(usage, (data) => {
-  if (data && !data.by_stack.some((stack) => stack.stack_id === stackId.value)) stackId.value = null
+  if (!data) return
+  emit('update', data)
+  if (!data.by_stack.some((stack) => stack.stack_id === stackId.value)) stackId.value = null
+  if (!extraDirty.value) extraDraft.value = data.daily_extra_bytes ?? 0
 })
 
 const total = (bytes: { up: number; down: number }) => bytes.up + bytes.down
@@ -55,6 +64,31 @@ async function restoreDaily() {
   message.success('已恢复今天按每日阈值判定')
   load()
 }
+const savingExtra = ref(false)
+function updateExtraDraft(value: number) {
+  extraDraft.value = value
+  extraDirty.value = value !== (usage.value?.daily_extra_bytes ?? 0)
+}
+async function applyDailyExtra(bytes: number) {
+  if (savingExtra.value) return
+  savingExtra.value = true
+  const { error } = await api.PUT('/api/users/{id}/daily-extra', { params: { path: { id: props.userId } }, body: { extra_bytes: bytes } })
+  savingExtra.value = false
+  if (error) {
+    message.error(problemMessage(error))
+    return
+  }
+  extraDirty.value = false
+  extraDraft.value = bytes
+  message.success(bytes > 0 ? '已设置今日临时额外流量，并按新上限重新判定' : '已清空今日临时额外流量，并按每日阈值重新判定')
+  load()
+}
+function saveDailyExtra() { return applyDailyExtra(extraDraft.value) }
+function clearDailyExtra() { return applyDailyExtra(0) }
+
+const dailyExtra = computed(() => (props.dailyLimit > 0 ? Math.max(0, usage.value?.daily_extra_bytes ?? 0) : 0))
+const effectiveDailyLimit = computed(() => (props.dailyLimit > 0 ? props.dailyLimit + dailyExtra.value : 0))
+
 const hasTime = (value: string) => new Date(value).getFullYear() > 1
 
 const selectedStacks = computed(() => (usage.value?.by_stack ?? []).filter((stack) => !stackId.value || stack.stack_id === stackId.value))
@@ -69,7 +103,9 @@ const series = computed(() => {
   return shown
 })
 const days = computed(() => daily.value.map((item) => item.day.slice(5)))
-const reference = computed(() => (!stackId.value && props.dailyLimit ? { value: props.dailyLimit, label: '每日阈值' } : undefined))
+const reference = computed(() => (!stackId.value && effectiveDailyLimit.value
+  ? { value: effectiveDailyLimit.value, label: dailyExtra.value > 0 ? '今日总上限' : '每日阈值' }
+  : undefined))
 
 /** 趋势图可在最近若干小时的小时用量和近 30 天日用量之间切换，默认按小时；小时用量来自流量明细，随用量轮询一起刷新。 */
 const view = ref<'daily' | 'hourly'>('hourly')
@@ -123,9 +159,21 @@ const trafficLink = computed(() => ({
       <div class="usage-tiles">
         <div class="usage-tile">
           <NText depth="3" class="tile-label">今日用量（全部 Stack）</NText>
-          <div class="tile-value">{{ formatBytes(total(usage.today)) }}<NText v-if="dailyLimit" depth="3" class="tile-limit"> / {{ formatBytes(dailyLimit) }}</NText></div>
-          <NProgress v-if="dailyLimit" type="line" :percentage="percent(total(usage.today), dailyLimit)" :status="status(percent(total(usage.today), dailyLimit))" />
-          <NText depth="3" class="tile-note">↑ {{ formatBytes(usage.today.up) }} · ↓ {{ formatBytes(usage.today.down) }}<template v-if="!dailyLimit"> · 未设每日阈值</template></NText>
+          <div class="tile-value">{{ formatBytes(total(usage.today)) }}<NText v-if="effectiveDailyLimit" depth="3" class="tile-limit"> / {{ formatBytes(effectiveDailyLimit) }}</NText></div>
+          <NProgress v-if="effectiveDailyLimit" type="line" :percentage="percent(total(usage.today), effectiveDailyLimit)" :status="status(percent(total(usage.today), effectiveDailyLimit))" />
+          <NText depth="3" class="tile-note">
+            ↑ {{ formatBytes(usage.today.up) }} · ↓ {{ formatBytes(usage.today.down) }}
+            <template v-if="!dailyLimit"> · 未设每日阈值</template>
+            <template v-else-if="dailyExtra > 0"> · 含今日额外 +{{ formatBytes(dailyExtra) }}</template>
+          </NText>
+          <div v-if="dailyLimit" class="daily-extra-row">
+            <NText depth="3" class="tile-note">今日临时额外流量（当日有效，当场生效）</NText>
+            <div class="daily-extra-controls">
+              <ByteSizeInput small :value="extraDraft" placeholder="0" class="daily-extra-input" @update:value="updateExtraDraft" />
+              <NButton size="small" type="primary" secondary :loading="savingExtra" :disabled="extraDraft === (usage.daily_extra_bytes ?? 0)" @click="saveDailyExtra">应用</NButton>
+              <NButton v-if="usage.daily_extra_bytes" size="small" quaternary :loading="savingExtra" @click="clearDailyExtra">清零</NButton>
+            </div>
+          </div>
         </div>
         <div class="usage-tile">
           <NText depth="3" class="tile-label">{{ new Date(usage.period_start).getFullYear() > 1 ? '本周期用量' : '累计用量' }}（全部 Stack）</NText>
@@ -192,6 +240,9 @@ const trafficLink = computed(() => ({
 .tile-value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .tile-limit { font-size: 14px; font-weight: 400; }
 .tile-note { font-size: 12px; }
+.daily-extra-row { display: grid; gap: 6px; margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--ps-border); }
+.daily-extra-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.daily-extra-input { width: 170px; }
 .stack-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 8px; }
 .stack-select { width: 220px; }
 .stack-note { font-size: 12px; }

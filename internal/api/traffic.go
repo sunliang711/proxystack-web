@@ -94,6 +94,13 @@ type releasePauseInput struct {
 	Reason string `path:"reason" enum:"daily,quota,expired,schedule"`
 }
 
+type setDailyExtraInput struct {
+	ID   int64 `path:"id" minimum:"1"`
+	Body struct {
+		ExtraBytes int64 `json:"extra_bytes" minimum:"0" doc:"今日临时额外流量（字节），0 表示清空"`
+	}
+}
+
 type notificationsInput struct {
 	Limit int64 `query:"limit" minimum:"1" maximum:"1000" default:"200"`
 }
@@ -204,6 +211,13 @@ func registerTraffic(api huma.API, s *Server) {
 	huma.Register(api, reg(huma.Operation{OperationID: "restoreAutoPause", Method: http.MethodPost, Path: "/api/users/{id}/auto-pause/{reason}/restore", Summary: "恢复今日自动暂停判定", DefaultStatus: http.StatusNoContent}),
 		func(ctx context.Context, in *releasePauseInput) (*struct{}, error) {
 			if err := s.svc.RestoreAutoPause(ctx, actorFrom(ctx), in.ID, in.Reason); err != nil {
+				return nil, toHTTPError(err)
+			}
+			return nil, nil
+		})
+	huma.Register(api, reg(huma.Operation{OperationID: "setUserDailyExtra", Method: http.MethodPut, Path: "/api/users/{id}/daily-extra", Summary: "设置用户今日临时额外流量", DefaultStatus: http.StatusNoContent}),
+		func(ctx context.Context, in *setDailyExtraInput) (*struct{}, error) {
+			if err := s.svc.SetDailyExtra(ctx, actorFrom(ctx), in.ID, in.Body.ExtraBytes); err != nil {
 				return nil, toHTTPError(err)
 			}
 			return nil, nil

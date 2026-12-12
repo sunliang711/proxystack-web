@@ -12,6 +12,7 @@ let UsageCard
 let messageKey
 let recordedRequests = []
 let usageExempt = false
+let usageDailyExtra = 0
 let restoredSuccess = 0
 
 const savedGlobals = {}
@@ -33,6 +34,7 @@ function emptyUsage() {
     period_start: '0001-01-01T00:00:00Z',
     next_reset: '0001-01-01T00:00:00Z',
     exempt: usageExempt,
+    daily_extra_bytes: usageDailyExtra,
     window_exempt_until: '0001-01-01T00:00:00Z',
     auto_pauses: [],
     by_stack: [{ stack_id: 3, stack: 'edge1', today: { up: 10, down: 20 }, recent: { up: 10, down: 20 }, daily: [] }],
@@ -51,6 +53,15 @@ before(async () => {
     recordedRequests.push(`${method} ${url}`)
     if (url.includes('/auto-pause/daily/restore') && method === 'POST') {
       usageExempt = false
+      return new Response(null, { status: 204 })
+    }
+    if (url.includes('/daily-extra') && method === 'PUT') {
+      const payload = typeof init?.body === 'string'
+        ? JSON.parse(init.body)
+        : typeof input !== 'string' && typeof input.clone === 'function'
+          ? await input.clone().json()
+          : {}
+      usageDailyExtra = payload.extra_bytes ?? 0
       return new Response(null, { status: 204 })
     }
     let body
@@ -141,4 +152,60 @@ test('当天已解除每日暂停时支持点击恢复今日判定并刷新用�
   assert.equal(restoredSuccess, 1)
   assert.ok(recordedRequests.some((entry) => entry.startsWith('POST ') && entry.includes('/api/users/7/auto-pause/daily/restore')))
   assert.equal(state.usage.value?.exempt, false)
+})
+
+test('今日临时额外流量仅在每日阈值大于0时生效，支持保存、清零且轮询不覆盖草稿', async (t) => {
+  recordedRequests = []
+  usageExempt = false
+  usageDailyExtra = 500
+  restoredSuccess = 0
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const props = reactive({ userId: 7, dailyLimit: 1000, quota: 0 })
+  const app = createSSRApp({ render: () => null })
+  app.provide(ssrContextKey, {})
+  app.provide(messageKey, { success() { restoredSuccess++ }, warning() {}, error() {}, info() {} })
+  const state = app.runWithContext(() => scope.run(() => UsageCard.setup(props, { expose() {}, emit() {} })))
+
+  await setImmediate()
+  await setImmediate()
+  assert.equal(state.dailyExtra.value, 500)
+  assert.equal(state.effectiveDailyLimit.value, 1500)
+  assert.equal(state.extraDraft.value, 500)
+  assert.deepEqual(state.reference.value, { value: 1500, label: '今日总上限' })
+
+  // 编辑草稿后即使轮询刷新回来旧值，也不覆盖用户输入中的草稿。
+  state.updateExtraDraft(800)
+  await state.load()
+  await nextTick()
+  await setImmediate()
+  assert.equal(state.extraDraft.value, 800)
+
+  // 保存后发送 PUT /api/users/{id}/daily-extra 并同步生效上限。
+  await state.saveDailyExtra()
+  await nextTick()
+  await setImmediate()
+  assert.ok(recordedRequests.some((entry) => entry.startsWith('PUT ') && entry.includes('/api/users/7/daily-extra')))
+  assert.equal(state.dailyExtra.value, 800)
+  assert.equal(state.effectiveDailyLimit.value, 1800)
+
+  // 清零。
+  await state.clearDailyExtra()
+  await nextTick()
+  await setImmediate()
+  assert.equal(state.dailyExtra.value, 0)
+  assert.equal(state.extraDraft.value, 0)
+  assert.equal(state.effectiveDailyLimit.value, 1000)
+  assert.deepEqual(state.reference.value, { value: 1000, label: '每日阈值' })
+
+  // 基础每日阈值为 0 时不叠加额外流量。
+  usageDailyExtra = 500
+  await state.load()
+  await nextTick()
+  await setImmediate()
+  props.dailyLimit = 0
+  await nextTick()
+  assert.equal(state.dailyExtra.value, 0)
+  assert.equal(state.effectiveDailyLimit.value, 0)
+  assert.equal(state.reference.value, undefined)
 })

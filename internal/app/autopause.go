@@ -2,9 +2,12 @@ package app
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -162,7 +165,7 @@ func (s *Service) evaluateAutoPause(ctx context.Context) {
 		view := notifyUser{id: user.ID, name: user.Name, remark: user.Remark}
 		used := traffic.Bytes{Up: daily[user.ID].Up, Down: daily[user.ID].Down}
 		used.Add(pending[user.ID])
-		if limit := user.DailyLimitBytes; limit > 0 {
+		if limit := effectiveDailyLimit(user.DailyLimitBytes, daily[user.ID].ExtraBytes); limit > 0 {
 			switch {
 			case used.Total() >= limit:
 				paused := user.DailyLimitAction != configdoc.DailyActionNotify
@@ -170,7 +173,7 @@ func (s *Service) evaluateAutoPause(ctx context.Context) {
 					want[autoPauseKey{user.ID, PauseDaily}] = true
 				}
 				events = append(events, usageEvent(configdoc.EventDailyLimit, view, today, "每日用量", used.Total(), limit, paused))
-			case used.Total()*100 >= limit*warn:
+			case warnReached(used.Total(), limit, warn):
 				events = append(events, usageEvent(configdoc.EventDailyWarning, view, today, "每日用量", used.Total(), limit, false))
 			}
 		}
@@ -372,6 +375,85 @@ func (s *Service) RestoreAutoPause(ctx context.Context, actor Actor, id int64, r
 		return audit.Write(ctx, q, now, audit.Entry{
 			Actor: actor.Name, SourceIP: actor.IP, Action: ActionUserPause, Object: "user:" + name,
 			Summary: "恢复用户 " + name + " 当天的每日阈值判定",
+		})
+	})
+	if err != nil {
+		return err
+	}
+	s.evaluateAutoPause(ctx)
+	return nil
+}
+
+// effectiveDailyLimit 返回当天的实际每日上限：仅当基础阈值 > 0 时叠加今日临时额外流量。
+func effectiveDailyLimit(limit, extra int64) int64 {
+	if limit <= 0 {
+		return 0
+	}
+	if extra <= 0 {
+		return limit
+	}
+	if extra > math.MaxInt64-limit {
+		return math.MaxInt64
+	}
+	return limit + extra
+}
+
+// warnReached 在不溢出的前提下判断用量是否达到阈值百分比。
+func warnReached(used, limit, warn int64) bool {
+	if limit <= 0 || warn <= 0 {
+		return false
+	}
+	if limit <= math.MaxInt64/100 && used <= math.MaxInt64/100 {
+		return used*100 >= limit*warn
+	}
+	return float64(used)*100 >= float64(limit)*float64(warn)
+}
+
+// SetDailyExtra 设置用户当天的今日临时额外流量（0 表示清空），
+// 仅在用户设置了每日用量阈值（> 0）时允许设置；调高时同步清除当天的每日暂停豁免标记，
+// 并按当前实际用量与新上限（每日阈值 + 今日额外流量）立刻重新判定拦截或解除。
+func (s *Service) SetDailyExtra(ctx context.Context, actor Actor, id int64, extraBytes int64) error {
+	if extraBytes < 0 {
+		return &FieldError{Field: "extra_bytes", Message: "今日额外流量不能为负数"}
+	}
+	settings, err := s.loadSettings(ctx)
+	if err != nil {
+		return err
+	}
+	now := s.Now()
+	day := traffic.Day(now, location(settings))
+	err = s.Store.InTx(ctx, func(q *dbq.Queries) error {
+		users, err := q.ListUsers(ctx)
+		if err != nil {
+			return err
+		}
+		index := slices.IndexFunc(users, func(user dbq.User) bool { return user.ID == id })
+		if index < 0 {
+			return ErrNotFound
+		}
+		user := users[index]
+		if user.DailyLimitBytes <= 0 {
+			return &FieldError{Field: "extra_bytes", Message: "未设置每日用量阈值（当前为不限），无法设置今日临时额外流量"}
+		}
+		row, err := q.GetUserDailyUsage(ctx, dbq.GetUserDailyUsageParams{UserID: id, Day: day})
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := q.SetUserDailyExtra(ctx, dbq.SetUserDailyExtraParams{UserID: id, Day: day, ExtraBytes: extraBytes}); err != nil {
+			return err
+		}
+		if extraBytes > row.ExtraBytes {
+			if err := q.ClearUserDailyExempt(ctx, dbq.ClearUserDailyExemptParams{UserID: id, Day: day}); err != nil {
+				return err
+			}
+		}
+		summary := fmt.Sprintf("清空用户 %s 今日临时额外流量", user.Name)
+		if extraBytes > 0 {
+			summary = fmt.Sprintf("设置用户 %s 今日临时额外流量为 %s", user.Name, formatBytes(extraBytes))
+		}
+		return audit.Write(ctx, q, now, audit.Entry{
+			Actor: actor.Name, SourceIP: actor.IP, Action: ActionUserPause, Object: "user:" + user.Name,
+			Summary: summary,
 		})
 	})
 	if err != nil {

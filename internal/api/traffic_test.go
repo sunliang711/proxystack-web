@@ -86,3 +86,33 @@ func TestDailyAutoPauseReleaseAndRestoreAPI(t *testing.T) {
 	usage = h.mustDo(http.MethodGet, fmt.Sprintf("/api/users/%d/usage", id), nil, http.StatusOK)
 	require.Equal(t, false, usage["exempt"])
 }
+
+// TestUserDailyExtraAPI 验证今日临时额外流量接口的参数校验、权限控制与状态更新。
+func TestUserDailyExtraAPI(t *testing.T) {
+	h := accountHarness(t)
+	user := h.mustDo(http.MethodPost, "/api/users", configdoc.User{Name: "bob", Enabled: true, ResetMode: "none", DailyLimitBytes: 0, DailyLimitAction: "pause", Profiles: []configdoc.Profile{}}, http.StatusCreated)
+	id := int64(user["id"].(float64))
+
+	// 基础每日阈值为 0 时不允许设置额外流量。
+	h.mustDo(http.MethodPut, fmt.Sprintf("/api/users/%d/daily-extra", id), map[string]any{"extra_bytes": 500}, http.StatusUnprocessableEntity)
+
+	user["daily_limit_bytes"] = 1000
+	h.mustDo(http.MethodPut, fmt.Sprintf("/api/users/%d", id), user, http.StatusOK)
+
+	createAccount(t, h, "viewer", "viewer")
+	viewer := accountClient(t, h, "viewer")
+	activateAccount(t, viewer)
+	resp, _ := viewer.do(http.MethodPut, fmt.Sprintf("/api/users/%d/daily-extra", id), map[string]any{"extra_bytes": 500})
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+
+	h.mustDo(http.MethodPut, fmt.Sprintf("/api/users/%d/daily-extra", id), map[string]any{"extra_bytes": -1}, http.StatusUnprocessableEntity)
+	h.mustDo(http.MethodPut, "/api/users/9999/daily-extra", map[string]any{"extra_bytes": 500}, http.StatusNotFound)
+
+	h.mustDo(http.MethodPut, fmt.Sprintf("/api/users/%d/daily-extra", id), map[string]any{"extra_bytes": 500}, http.StatusNoContent)
+	usage := h.mustDo(http.MethodGet, fmt.Sprintf("/api/users/%d/usage", id), nil, http.StatusOK)
+	require.Equal(t, float64(500), usage["daily_extra_bytes"])
+
+	h.mustDo(http.MethodPut, fmt.Sprintf("/api/users/%d/daily-extra", id), map[string]any{"extra_bytes": 0}, http.StatusNoContent)
+	usage = h.mustDo(http.MethodGet, fmt.Sprintf("/api/users/%d/usage", id), nil, http.StatusOK)
+	require.Equal(t, float64(0), usage["daily_extra_bytes"])
+}

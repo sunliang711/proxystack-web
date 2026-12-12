@@ -4741,6 +4741,21 @@
         ],
         "type": "object"
       },
+      "SetDailyExtraInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "extra_bytes": {
+            "description": "今日临时额外流量（字节），0 表示清空",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "extra_bytes"
+        ],
+        "type": "object"
+      },
       "Settings": {
         "additionalProperties": false,
         "properties": {
@@ -6802,6 +6817,10 @@
             },
             "type": "array"
           },
+          "daily_extra_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
           "exempt": {
             "type": "boolean"
           },
@@ -6835,6 +6854,7 @@
           "period_start",
           "next_reset",
           "exempt",
+          "daily_extra_bytes",
           "window_exempt_until",
           "auto_pauses",
           "daily",
@@ -14197,6 +14217,57 @@
           }
         ],
         "summary": "恢复今日自动暂停判定",
+        "tags": [
+          "traffic"
+        ]
+      }
+    },
+    "/api/users/{id}/daily-extra": {
+      "put": {
+        "operationId": "setUserDailyExtra",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetDailyExtraInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "设置用户今日临时额外流量",
         "tags": [
           "traffic"
         ]

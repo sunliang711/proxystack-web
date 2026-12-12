@@ -5,7 +5,7 @@ import { NInputGroup, NInputNumber, NSelect } from 'naive-ui'
 const MB = 1024 ** 2
 const GB = 1024 ** 3
 const TB = 1024 ** 4
-const props = defineProps<{ small?: boolean }>()
+const props = defineProps<{ small?: boolean; placeholder?: string }>()
 const value = defineModel<number>('value', { required: true })
 /** small 用于每日阈值这类较小的量：单位是 MB / GB；流量额度可选 MB / GB / TB。 */
 const units = computed(() => [
@@ -53,7 +53,7 @@ function updateUnit(next: number) {
 <template>
   <NInputGroup>
     <!-- 0 表示不限：输入框留空并显示「不限」，避免出现 0.00 这种看不出含义的数字。 -->
-    <NInputNumber :value="amount || null" @update:value="updateAmount" :min="0" :precision="2" style="flex: 1" placeholder="不限" />
+    <NInputNumber :value="amount || null" @update:value="updateAmount" :min="0" :precision="2" style="flex: 1" :placeholder="props.placeholder ?? '不限'" />
     <NSelect :value="unit" @update:value="updateUnit" :options="units" style="width: 80px" />
   </NInputGroup>
 </template>

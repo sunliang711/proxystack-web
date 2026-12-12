@@ -270,6 +270,29 @@ func (q *Queries) GetTrafficHeartbeat(ctx context.Context) (int64, error) {
 	return at, err
 }
 
+const getUserDailyUsage = `-- name: GetUserDailyUsage :one
+SELECT user_id, day, up, down, exempt, extra_bytes FROM user_daily_usage WHERE user_id = ? AND day = ?
+`
+
+type GetUserDailyUsageParams struct {
+	UserID int64  `json:"user_id"`
+	Day    string `json:"day"`
+}
+
+func (q *Queries) GetUserDailyUsage(ctx context.Context, arg GetUserDailyUsageParams) (UserDailyUsage, error) {
+	row := q.db.QueryRowContext(ctx, getUserDailyUsage, arg.UserID, arg.Day)
+	var i UserDailyUsage
+	err := row.Scan(
+		&i.UserID,
+		&i.Day,
+		&i.Up,
+		&i.Down,
+		&i.Exempt,
+		&i.ExtraBytes,
+	)
+	return i, err
+}
+
 const getUserUsage = `-- name: GetUserUsage :one
 SELECT user_id, period_start, up, down FROM user_usage WHERE user_id = ?
 `
@@ -590,7 +613,7 @@ func (q *Queries) ListTrafficNames(ctx context.Context) ([]TrafficName, error) {
 }
 
 const listUserDailySeries = `-- name: ListUserDailySeries :many
-SELECT user_id, day, up, down, exempt FROM user_daily_usage WHERE user_id = ? AND day >= ? ORDER BY day
+SELECT user_id, day, up, down, exempt, extra_bytes FROM user_daily_usage WHERE user_id = ? AND day >= ? ORDER BY day
 `
 
 type ListUserDailySeriesParams struct {
@@ -613,6 +636,7 @@ func (q *Queries) ListUserDailySeries(ctx context.Context, arg ListUserDailySeri
 			&i.Up,
 			&i.Down,
 			&i.Exempt,
+			&i.ExtraBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -628,7 +652,7 @@ func (q *Queries) ListUserDailySeries(ctx context.Context, arg ListUserDailySeri
 }
 
 const listUserDailyUsage = `-- name: ListUserDailyUsage :many
-SELECT user_id, day, up, down, exempt FROM user_daily_usage WHERE day = ?
+SELECT user_id, day, up, down, exempt, extra_bytes FROM user_daily_usage WHERE day = ?
 `
 
 func (q *Queries) ListUserDailyUsage(ctx context.Context, day string) ([]UserDailyUsage, error) {
@@ -646,6 +670,7 @@ func (q *Queries) ListUserDailyUsage(ctx context.Context, day string) ([]UserDai
 			&i.Up,
 			&i.Down,
 			&i.Exempt,
+			&i.ExtraBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -740,6 +765,22 @@ type ResetUserUsageParams struct {
 
 func (q *Queries) ResetUserUsage(ctx context.Context, arg ResetUserUsageParams) error {
 	_, err := q.db.ExecContext(ctx, resetUserUsage, arg.UserID, arg.PeriodStart)
+	return err
+}
+
+const setUserDailyExtra = `-- name: SetUserDailyExtra :exec
+INSERT INTO user_daily_usage (user_id, day, extra_bytes) VALUES (?, ?, ?)
+ON CONFLICT (user_id, day) DO UPDATE SET extra_bytes = excluded.extra_bytes
+`
+
+type SetUserDailyExtraParams struct {
+	UserID     int64  `json:"user_id"`
+	Day        string `json:"day"`
+	ExtraBytes int64  `json:"extra_bytes"`
+}
+
+func (q *Queries) SetUserDailyExtra(ctx context.Context, arg SetUserDailyExtraParams) error {
+	_, err := q.db.ExecContext(ctx, setUserDailyExtra, arg.UserID, arg.Day, arg.ExtraBytes)
 	return err
 }
 

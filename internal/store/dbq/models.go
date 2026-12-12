@@ -453,11 +453,12 @@ type UserAutoPause struct {
 }
 
 type UserDailyUsage struct {
-	UserID int64  `json:"user_id"`
-	Day    string `json:"day"`
-	Up     int64  `json:"up"`
-	Down   int64  `json:"down"`
-	Exempt int64  `json:"exempt"`
+	UserID     int64  `json:"user_id"`
+	Day        string `json:"day"`
+	Up         int64  `json:"up"`
+	Down       int64  `json:"down"`
+	Exempt     int64  `json:"exempt"`
+	ExtraBytes int64  `json:"extra_bytes"`
 }
 
 type UserPausedStack struct {

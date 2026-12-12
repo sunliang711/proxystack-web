@@ -100,10 +100,18 @@ const quotaText = computed(() => {
   if (!u.quota_bytes) return `${u.reset_mode === 'monthly' ? '本周期' : '累计'} ${formatBytes(period)} · 不限额度`
   return `${formatBytes(period)} / ${formatBytes(u.quota_bytes)}（${Math.min(999, Math.round((period / u.quota_bytes) * 100))}%）`
 })
-const dailyText = computed(() => {
+const dailyExtra = computed(() => (user.value?.daily_limit_bytes ? Math.max(0, usage.value?.daily_extra_bytes ?? 0) : 0))
+const effectiveDailyLimit = computed(() => {
   const limit = user.value?.daily_limit_bytes ?? 0
+  return limit > 0 ? limit + dailyExtra.value : 0
+})
+const dailyText = computed(() => {
+  const limit = effectiveDailyLimit.value
   const today = used(usage.value?.today)
-  return limit ? `${formatBytes(today)} / ${formatBytes(limit)}` : formatBytes(today)
+  if (!limit) return formatBytes(today)
+  return dailyExtra.value > 0
+    ? `${formatBytes(today)} / ${formatBytes(limit)}（含今日额外 +${formatBytes(dailyExtra.value)}）`
+    : `${formatBytes(today)} / ${formatBytes(limit)}`
 })
 /** 额度和阈值下方显示的已用量，帮助判断设置是否合适。 */
 const periodUsedText = computed(() => `${new Date(usage.value?.period_start ?? 0).getFullYear() > 1 ? '本周期' : '累计'}已用 ${formatBytes(used(usage.value?.period))}`)
@@ -444,7 +452,9 @@ async function remove() {
                     <NRadioButton value="pause">达到后暂停并通知</NRadioButton>
                     <NRadioButton value="notify">只通知</NRadioButton>
                   </NRadioGroup>
-                  <NText depth="3" class="field-meta">今日已用 {{ formatBytes(used(usage?.today)) }}</NText>
+                  <NText depth="3" class="field-meta">
+                    今日已用 {{ formatBytes(used(usage?.today)) }}<template v-if="dailyExtra > 0"> · 今日临时额外 +{{ formatBytes(dailyExtra) }}（今日总上限 {{ formatBytes(effectiveDailyLimit) }}）</template>
+                  </NText>
                 </div>
               </NFormItem>
               <NFormItem label="到期时间" v-bind="f('expire_at', '留空表示不过期')">

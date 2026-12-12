@@ -501,6 +501,8 @@ type UserUsage struct {
 	NextReset   time.Time `json:"next_reset"`
 	// Exempt 表示当天已解除每日暂停，不再按每日阈值暂停。
 	Exempt bool `json:"exempt"`
+	// DailyExtraBytes 是当天设置的今日临时额外流量（仅在每日阈值 > 0 时计入今日生效上限）。
+	DailyExtraBytes int64 `json:"daily_extra_bytes"`
 	// WindowExemptUntil 非零时表示本次停服时段已放行，到该时刻为止不按停服时段暂停。
 	WindowExemptUntil time.Time         `json:"window_exempt_until"`
 	AutoPauses        []AutoPause       `json:"auto_pauses"`
@@ -556,6 +558,7 @@ func (s *Service) UsersUsage(ctx context.Context) ([]UserUsage, error) {
 				if row.UserID == user.ID {
 					item.Today = traffic.Bytes{Up: row.Up, Down: row.Down}
 					item.Exempt = row.Exempt != 0
+					item.DailyExtraBytes = row.ExtraBytes
 				}
 			}
 			item.Today.Add(pending[user.ID])

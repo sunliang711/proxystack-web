@@ -87,14 +87,15 @@ const rows = computed(() => users.value.filter((user) => {
 const sum = (bytes?: { up: number; down: number }) => (bytes?.up ?? 0) + (bytes?.down ?? 0)
 const used = (bytes?: { up: number; down: number }) => formatBytes(sum(bytes))
 const todayOf = (user: User) => sum(usage.value[user.id ?? 0]?.today)
+const dailyExtraOf = (user: User) => (user.daily_limit_bytes ? Math.max(0, usage.value[user.id ?? 0]?.daily_extra_bytes ?? 0) : 0)
 const periodOf = (user: User) => sum(usage.value[user.id ?? 0]?.period)
 /** 限额单元格：限额值下方显示已用百分比，80% 起标黄，达到限额标红。 */
-function limitCell(limit: number, usedBytes: number, label: string) {
+function limitCell(limit: number, usedBytes: number, label: string, note = '') {
   if (!limit) return '不限'
   const percent = Math.round((usedBytes / limit) * 100)
   return h('div', [
     h('div', formatBytes(limit)),
-    h(NText, { depth: percent >= 80 ? undefined : 3, type: percent >= 100 ? 'error' : percent >= 80 ? 'warning' : 'default', style: 'font-size: 12px' }, () => `${label} ${percent}%`),
+    h(NText, { depth: percent >= 80 ? undefined : 3, type: percent >= 100 ? 'error' : percent >= 80 ? 'warning' : 'default', style: 'font-size: 12px' }, () => `${label} ${percent}%${note}`),
   ])
 }
 /** 额度单元格：限额和已用百分比，下方附重置周期。 */
@@ -188,7 +189,11 @@ const allColumns: DataTableColumns<User> = [
     trigger: () => h('span', { tabindex: 0 }, used(usage.value[row.id ?? 0]?.period)),
     default: () => row.reset_mode === 'monthly' ? `本周期用量，每月 ${row.reset_day} 日重置` : '累计用量：不按周期重置，包含历史流量',
   }) },
-  { title: tipTitle('每日阈值', '当日用量（上行与下行合计，全部 stack）达到阈值后，按用户详情中的设置暂停或只通知；暂停在次日自动恢复。'), key: 'daily_limit_bytes', width: '10.5%', render: (row) => limitCell(row.daily_limit_bytes ?? 0, todayOf(row), '今日') },
+  { title: tipTitle('每日阈值', '当日用量（上行与下行合计，全部 stack）达到每日阈值与今日临时额外流量之和后，按用户详情中的设置暂停或只通知；暂停和额外流量在次日自动重置。'), key: 'daily_limit_bytes', width: '10.5%', render: (row) => {
+    const base = row.daily_limit_bytes ?? 0
+    const extra = dailyExtraOf(row)
+    return limitCell(base > 0 ? base + extra : 0, todayOf(row), '今日', extra > 0 ? ` · 含额外 +${formatBytes(extra)}` : '')
+  } },
   { title: tipTitle('额度', '流量总额度。用量达到额度后自动暂停；到重置日或调高额度后自动恢复。'), key: 'quota_bytes', width: '12.5%', sorter: (a, b) => (a.quota_bytes ? periodOf(a) / a.quota_bytes : -1) - (b.quota_bytes ? periodOf(b) / b.quota_bytes : -1), render: (row) => quotaCell(row) },
   { title: '到期', key: 'expire_at', width: '11.5%', render: (row) => expireCell(row) },
   {
