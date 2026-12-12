@@ -201,6 +201,13 @@ func registerTraffic(api huma.API, s *Server) {
 			}
 			return nil, nil
 		})
+	huma.Register(api, reg(huma.Operation{OperationID: "restoreAutoPause", Method: http.MethodPost, Path: "/api/users/{id}/auto-pause/{reason}/restore", Summary: "恢复今日自动暂停判定", DefaultStatus: http.StatusNoContent}),
+		func(ctx context.Context, in *releasePauseInput) (*struct{}, error) {
+			if err := s.svc.RestoreAutoPause(ctx, actorFrom(ctx), in.ID, in.Reason); err != nil {
+				return nil, toHTTPError(err)
+			}
+			return nil, nil
+		})
 
 	huma.Register(api, reg(huma.Operation{OperationID: "listNotifications", Method: http.MethodGet, Path: "/api/notifications", Summary: "通知记录"}),
 		func(ctx context.Context, in *notificationsInput) (*notificationsOutput, error) {

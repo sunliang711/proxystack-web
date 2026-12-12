@@ -36,6 +36,9 @@ SELECT * FROM user_daily_usage WHERE user_id = ? AND day >= ? ORDER BY day;
 INSERT INTO user_daily_usage (user_id, day, exempt) VALUES (?, ?, 1)
 ON CONFLICT (user_id, day) DO UPDATE SET exempt = 1;
 
+-- name: ClearUserDailyExempt :exec
+UPDATE user_daily_usage SET exempt = 0 WHERE user_id = ? AND day = ?;
+
 -- name: DeleteUserDailyBefore :exec
 DELETE FROM user_daily_usage WHERE day < ?;
 

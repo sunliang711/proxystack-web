@@ -345,6 +345,70 @@ func (s *Service) ReleaseAutoPause(ctx context.Context, actor Actor, id int64, r
 	return nil
 }
 
+// RestoreAutoPause 撤回用户当天的每日暂停解除标记，今天继续按每日阈值判定；
+// 若当前用量已达到阈值，会立即重新触发每日暂停。
+func (s *Service) RestoreAutoPause(ctx context.Context, actor Actor, id int64, reason string) error {
+	if reason != PauseDaily {
+		return &FieldError{Field: "reason", Message: "只有每日阈值解除后可以恢复今日判定"}
+	}
+	settings, err := s.loadSettings(ctx)
+	if err != nil {
+		return err
+	}
+	now := s.Now()
+	day := traffic.Day(now, location(settings))
+	err = s.Store.InTx(ctx, func(q *dbq.Queries) error {
+		names, err := userNames(ctx, q)
+		if err != nil {
+			return err
+		}
+		name, ok := names[id]
+		if !ok {
+			return ErrNotFound
+		}
+		if err := q.ClearUserDailyExempt(ctx, dbq.ClearUserDailyExemptParams{UserID: id, Day: day}); err != nil {
+			return err
+		}
+		return audit.Write(ctx, q, now, audit.Entry{
+			Actor: actor.Name, SourceIP: actor.IP, Action: ActionUserPause, Object: "user:" + name,
+			Summary: "恢复用户 " + name + " 当天的每日阈值判定",
+		})
+	})
+	if err != nil {
+		return err
+	}
+	s.evaluateAutoPause(ctx)
+	return nil
+}
+
+// clearRaisedDailyExempts 在调高用户每日阈值或取消每日阈值时清除当天的解除标记，
+// 使新的阈值在当天即可重新生效判定（并在取消限制时不再保留今日豁免提示）。
+func (s *Service) clearRaisedDailyExempts(ctx context.Context, q *dbq.Queries, before, after *configdoc.Document) error {
+	oldLimits := make(map[int64]int64, len(before.Users))
+	for _, user := range before.Users {
+		if user.ID != 0 {
+			oldLimits[user.ID] = user.DailyLimitBytes
+		}
+	}
+	settings := configdoc.DefaultSettings()
+	if after.Settings != nil {
+		settings = *after.Settings
+	}
+	today := traffic.Day(s.Now(), location(settings))
+	for _, user := range after.Users {
+		oldLimit, ok := oldLimits[user.ID]
+		if !ok {
+			continue
+		}
+		if user.DailyLimitBytes > oldLimit || (oldLimit > 0 && user.DailyLimitBytes == 0) {
+			if err := q.ClearUserDailyExempt(ctx, dbq.ClearUserDailyExemptParams{UserID: user.ID, Day: today}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // releaseWindowPause 放行用户本次停服时段：记录这段连续停服的结束时刻，此前不再按停服时段暂停。
 func (s *Service) releaseWindowPause(ctx context.Context, actor Actor, id int64) error {
 	settings, err := s.loadSettings(ctx)

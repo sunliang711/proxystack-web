@@ -63,3 +63,26 @@ func TestStackUsageAPI(t *testing.T) {
 	h.mustDo(http.MethodGet, "/api/stacks/0/usage", nil, http.StatusUnprocessableEntity)
 	h.mustDo(http.MethodGet, "/api/stacks/9999/usage", nil, http.StatusNotFound)
 }
+
+// TestDailyAutoPauseReleaseAndRestoreAPI 验证解除和恢复今日每日暂停判定的接口与权限控制。
+func TestDailyAutoPauseReleaseAndRestoreAPI(t *testing.T) {
+	h := accountHarness(t)
+	user := h.mustDo(http.MethodPost, "/api/users", configdoc.User{Name: "alice", Enabled: true, ResetMode: "none", DailyLimitBytes: 1000, DailyLimitAction: "pause", Profiles: []configdoc.Profile{}}, http.StatusCreated)
+	id := int64(user["id"].(float64))
+
+	h.mustDo(http.MethodDelete, fmt.Sprintf("/api/users/%d/auto-pause/daily", id), nil, http.StatusNoContent)
+	usage := h.mustDo(http.MethodGet, fmt.Sprintf("/api/users/%d/usage", id), nil, http.StatusOK)
+	require.Equal(t, true, usage["exempt"])
+
+	createAccount(t, h, "viewer", "viewer")
+	viewer := accountClient(t, h, "viewer")
+	activateAccount(t, viewer)
+	resp, _ := viewer.do(http.MethodPost, fmt.Sprintf("/api/users/%d/auto-pause/daily/restore", id), nil)
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+
+	h.mustDo(http.MethodPost, fmt.Sprintf("/api/users/%d/auto-pause/quota/restore", id), nil, http.StatusUnprocessableEntity)
+	h.mustDo(http.MethodPost, "/api/users/9999/auto-pause/daily/restore", nil, http.StatusNotFound)
+	h.mustDo(http.MethodPost, fmt.Sprintf("/api/users/%d/auto-pause/daily/restore", id), nil, http.StatusNoContent)
+	usage = h.mustDo(http.MethodGet, fmt.Sprintf("/api/users/%d/usage", id), nil, http.StatusOK)
+	require.Equal(t, false, usage["exempt"])
+}

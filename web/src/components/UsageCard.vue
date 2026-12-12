@@ -41,6 +41,20 @@ async function release(reason: 'daily' | 'schedule') {
   message.success(reason === 'daily' ? '已解除，今天不再按每日阈值暂停' : '已放行，本次停服时段内不再暂停')
   load()
 }
+
+const restoringDaily = ref(false)
+async function restoreDaily() {
+  if (restoringDaily.value) return
+  restoringDaily.value = true
+  const { error } = await api.POST('/api/users/{id}/auto-pause/{reason}/restore', { params: { path: { id: props.userId, reason: 'daily' } } })
+  restoringDaily.value = false
+  if (error) {
+    message.error(problemMessage(error))
+    return
+  }
+  message.success('已恢复今天按每日阈值判定')
+  load()
+}
 const hasTime = (value: string) => new Date(value).getFullYear() > 1
 
 const selectedStacks = computed(() => (usage.value?.by_stack ?? []).filter((stack) => !stackId.value || stack.stack_id === stackId.value))
@@ -98,7 +112,13 @@ const trafficLink = computed(() => ({
           <NText v-else depth="3">调整{{ pause.reason === 'quota' ? '额度' : '到期时间' }}后自动解除。</NText>
         </NSpace>
       </NAlert>
-      <NText v-if="usage.exempt" depth="3">今天已解除每日暂停，次日重新判定。</NText>
+      <NSpace v-if="usage.exempt" align="center" :size="8">
+        <NText depth="3">今天已解除每日暂停，次日重新判定。</NText>
+        <NPopconfirm @positive-click="restoreDaily">
+          <template #trigger><NButton size="tiny" :loading="restoringDaily">恢复今日判定</NButton></template>
+          恢复后今天将继续按每日阈值判定，若已超阈值会立即暂停。
+        </NPopconfirm>
+      </NSpace>
       <NText v-if="hasTime(usage.window_exempt_until)" depth="3">本次停服时段已放行，至 {{ formatTime(usage.window_exempt_until) }}。</NText>
       <div class="usage-tiles">
         <div class="usage-tile">

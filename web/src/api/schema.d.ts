@@ -2073,6 +2073,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users/{id}/auto-pause/{reason}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 恢复今日自动暂停判定 */
+        post: operations["restoreAutoPause"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users/{id}/pause": {
         parameters: {
             query?: never;
@@ -8622,6 +8639,36 @@ export interface operations {
         };
     };
     releaseAutoPause: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                reason: "daily" | "quota" | "expired" | "schedule";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    restoreAutoPause: {
         parameters: {
             query?: never;
             header?: never;

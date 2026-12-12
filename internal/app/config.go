@@ -135,6 +135,9 @@ func (s *Service) mutateConfig(ctx context.Context, actor Actor, change *ConfigC
 		if err := store.SaveDocument(ctx, q, doc); err != nil {
 			return err
 		}
+		if err := s.clearRaisedDailyExempts(ctx, q, before, doc); err != nil {
+			return err
+		}
 		if err := s.writeRevision(ctx, q, actor, change.Summary, doc); err != nil {
 			return err
 		}

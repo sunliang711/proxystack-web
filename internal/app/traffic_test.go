@@ -231,6 +231,68 @@ func TestDailyLimitPausesAndRecoversNextDay(t *testing.T) {
 	require.NotContains(t, h.generated(t), "psw-placeholder")
 }
 
+// TestDailyLimitRaiseAndRestoreClearsExempt 验证当天解除每日暂停后：
+// 1. 修改非阈值字段或调低阈值时保持豁免；
+// 2. 调高每日阈值或取消限制时自动清除豁免，当天继续按新阈值判定；
+// 3. 手动恢复今日判定会清除豁免，并在已超阈值时立即重新暂停。
+func TestDailyLimitRaiseAndRestoreClearsExempt(t *testing.T) {
+	ctx := context.Background()
+	h := newTrafficHarness(t)
+	h.update(t, func(u *configdoc.User) { u.DailyLimitBytes = 1000 })
+
+	// 1. 触发暂停并解除，之后修改备注不清除豁免。
+	h.use(t, 600, 600)
+	require.Equal(t, []string{app.PauseDaily}, h.pauses(t))
+	require.NoError(t, h.svc.ReleaseAutoPause(ctx, h.actor, h.alice(t).ID, app.PauseDaily))
+	h.update(t, func(u *configdoc.User) { u.Remark = "VIP" })
+	usage, err := h.svc.UserUsageDetail(ctx, h.alice(t).ID)
+	require.NoError(t, err)
+	require.True(t, usage.Exempt)
+	require.Empty(t, h.pauses(t))
+
+	// 2. 调低阈值也不清除既有豁免。
+	h.update(t, func(u *configdoc.User) { u.DailyLimitBytes = 800 })
+	usage, err = h.svc.UserUsageDetail(ctx, h.alice(t).ID)
+	require.NoError(t, err)
+	require.True(t, usage.Exempt)
+	require.Empty(t, h.pauses(t))
+
+	// 3. 调高阈值到高于当前用量（2000 > 1200）：自动清除豁免，今天达到新阈值后再次暂停。
+	h.update(t, func(u *configdoc.User) { u.DailyLimitBytes = 2000 })
+	usage, err = h.svc.UserUsageDetail(ctx, h.alice(t).ID)
+	require.NoError(t, err)
+	require.False(t, usage.Exempt)
+	require.Empty(t, h.pauses(t))
+	h.use(t, 900, 0)
+	require.Equal(t, []string{app.PauseDaily}, h.pauses(t))
+
+	// 4. 再次解除后，调高阈值但仍低于当前用量（2050 <= 2100）：清除豁免并立即重新暂停。
+	require.NoError(t, h.svc.ReleaseAutoPause(ctx, h.actor, h.alice(t).ID, app.PauseDaily))
+	h.update(t, func(u *configdoc.User) { u.DailyLimitBytes = 2050 })
+	usage, err = h.svc.UserUsageDetail(ctx, h.alice(t).ID)
+	require.NoError(t, err)
+	require.False(t, usage.Exempt)
+	require.Equal(t, []string{app.PauseDaily}, h.pauses(t))
+
+	// 5. 解除后手动恢复今日判定：当前已超阈值，应立即重新暂停；非 daily 原因和不存在的用户返回错误。
+	require.NoError(t, h.svc.ReleaseAutoPause(ctx, h.actor, h.alice(t).ID, app.PauseDaily))
+	require.Error(t, h.svc.RestoreAutoPause(ctx, h.actor, h.alice(t).ID, app.PauseSchedule))
+	require.ErrorIs(t, h.svc.RestoreAutoPause(ctx, h.actor, 99999, app.PauseDaily), app.ErrNotFound)
+	require.NoError(t, h.svc.RestoreAutoPause(ctx, h.actor, h.alice(t).ID, app.PauseDaily))
+	usage, err = h.svc.UserUsageDetail(ctx, h.alice(t).ID)
+	require.NoError(t, err)
+	require.False(t, usage.Exempt)
+	require.Equal(t, []string{app.PauseDaily}, h.pauses(t))
+
+	// 6. 解除后取消每日阈值限制（设回 0）：同时清除豁免标记。
+	require.NoError(t, h.svc.ReleaseAutoPause(ctx, h.actor, h.alice(t).ID, app.PauseDaily))
+	h.update(t, func(u *configdoc.User) { u.DailyLimitBytes = 0 })
+	usage, err = h.svc.UserUsageDetail(ctx, h.alice(t).ID)
+	require.NoError(t, err)
+	require.False(t, usage.Exempt)
+	require.Empty(t, h.pauses(t))
+}
+
 // TestDailyLimitNotifyOnly 验证动作为只通知时不暂停，通知一天只记录一次。
 func TestDailyLimitNotifyOnly(t *testing.T) {
 	ctx := context.Background()

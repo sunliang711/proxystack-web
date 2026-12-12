@@ -14148,6 +14148,60 @@
         ]
       }
     },
+    "/api/users/{id}/auto-pause/{reason}/restore": {
+      "post": {
+        "operationId": "restoreAutoPause",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "reason",
+            "required": true,
+            "schema": {
+              "enum": [
+                "daily",
+                "quota",
+                "expired",
+                "schedule"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "恢复今日自动暂停判定",
+        "tags": [
+          "traffic"
+        ]
+      }
+    },
     "/api/users/{id}/pause": {
       "put": {
         "operationId": "setUserPause",

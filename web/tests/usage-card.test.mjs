@@ -11,6 +11,8 @@ let server
 let UsageCard
 let messageKey
 let recordedRequests = []
+let usageExempt = false
+let restoredSuccess = 0
 
 const savedGlobals = {}
 function stubGlobal(name, value) {
@@ -30,7 +32,7 @@ function emptyUsage() {
     period: { up: 0, down: 0 },
     period_start: '0001-01-01T00:00:00Z',
     next_reset: '0001-01-01T00:00:00Z',
-    exempt: false,
+    exempt: usageExempt,
     window_exempt_until: '0001-01-01T00:00:00Z',
     auto_pauses: [],
     by_stack: [{ stack_id: 3, stack: 'edge1', today: { up: 10, down: 20 }, recent: { up: 10, down: 20 }, daily: [] }],
@@ -43,9 +45,14 @@ before(async () => {
   stubGlobal('window', { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) })
   stubGlobal('Image', class {})
   stubGlobal('document', { baseURI: 'http://localhost/', documentElement: el(), head: el(), createElement: el, createTextNode: el })
-  stubGlobal('fetch', async (input) => {
+  stubGlobal('fetch', async (input, init) => {
     const url = typeof input === 'string' ? input : input.url
-    recordedRequests.push(url)
+    const method = (init?.method ?? (typeof input === 'string' ? 'GET' : input.method) ?? 'GET').toUpperCase()
+    recordedRequests.push(`${method} ${url}`)
+    if (url.includes('/auto-pause/daily/restore') && method === 'POST') {
+      usageExempt = false
+      return new Response(null, { status: 204 })
+    }
     let body
     if (url.includes('/api/config/settings')) body = { basic: { timezone: 'UTC' } }
     else if (url.includes('/usage')) body = emptyUsage()
@@ -79,7 +86,9 @@ test('用户详情用量柱状图默认按小时显示，支持切换条件并�
   // 等待初次 /api/users/{id}/usage、loadTimezone 与 /api/traffic/stats 异步完成，确认不会重复请求趋势。
   await setImmediate()
   await setImmediate()
-  const statsCalls = () => recordedRequests.filter((url) => url.includes('/api/traffic/stats'))
+  const statsCalls = () => recordedRequests
+    .filter((entry) => entry.includes('/api/traffic/stats'))
+    .map((entry) => entry.replace(/^[A-Z]+ /, ''))
   assert.ok(state.usage.value !== null)
   assert.equal(statsCalls().length, 1)
   const initialQuery = new URL(statsCalls()[0]).searchParams
@@ -108,4 +117,28 @@ test('用户详情用量柱状图默认按小时显示，支持切换条件并�
   await setImmediate()
   assert.equal(statsCalls().length, 3)
   assert.deepEqual(state.trafficLink.value, { name: 'traffic', query: { level: 'day', users: '7', stacks: '3' } })
+})
+
+test('当天已解除每日暂停时支持点击恢复今日判定并刷新用量', async (t) => {
+  recordedRequests = []
+  usageExempt = true
+  restoredSuccess = 0
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const props = reactive({ userId: 7, dailyLimit: 1000, quota: 0 })
+  const app = createSSRApp({ render: () => null })
+  app.provide(ssrContextKey, {})
+  app.provide(messageKey, { success() { restoredSuccess++ }, warning() {}, error() {}, info() {} })
+  const state = app.runWithContext(() => scope.run(() => UsageCard.setup(props, { expose() {}, emit() {} })))
+
+  await setImmediate()
+  await setImmediate()
+  assert.equal(state.usage.value?.exempt, true)
+
+  await state.restoreDaily()
+  await nextTick()
+  await setImmediate()
+  assert.equal(restoredSuccess, 1)
+  assert.ok(recordedRequests.some((entry) => entry.startsWith('POST ') && entry.includes('/api/users/7/auto-pause/daily/restore')))
+  assert.equal(state.usage.value?.exempt, false)
 })

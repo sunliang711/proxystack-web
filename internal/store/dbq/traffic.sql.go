@@ -75,6 +75,20 @@ func (q *Queries) AddUserUsage(ctx context.Context, arg AddUserUsageParams) erro
 	return err
 }
 
+const clearUserDailyExempt = `-- name: ClearUserDailyExempt :exec
+UPDATE user_daily_usage SET exempt = 0 WHERE user_id = ? AND day = ?
+`
+
+type ClearUserDailyExemptParams struct {
+	UserID int64  `json:"user_id"`
+	Day    string `json:"day"`
+}
+
+func (q *Queries) ClearUserDailyExempt(ctx context.Context, arg ClearUserDailyExemptParams) error {
+	_, err := q.db.ExecContext(ctx, clearUserDailyExempt, arg.UserID, arg.Day)
+	return err
+}
+
 const closeOpenTrafficGapsExcept = `-- name: CloseOpenTrafficGapsExcept :exec
 UPDATE traffic_gaps SET open = 0 WHERE open = 1 AND stack_id NOT IN (/*SLICE:stack_ids*/?)
 `
