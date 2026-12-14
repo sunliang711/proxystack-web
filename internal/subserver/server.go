@@ -54,12 +54,12 @@ func New(layout Layout) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{Layout: layout, Now: time.Now, config: config}
-	s.reload(config)
+	s.reload(config, "startup")
 	return s, nil
 }
 
 // reload 重新读取订阅包并合并。主来源不可用时保留上一份可用数据，并记录错误。
-func (s *Server) reload(config Config) {
+func (s *Server) reload(config Config, reason string) {
 	states := LoadSources(s.Layout, config)
 	view, err := BuildView(states)
 	s.mu.Lock()
@@ -87,7 +87,28 @@ func (s *Server) reload(config Config) {
 	if s.view != nil {
 		users, nodes = len(s.view.Users), len(s.view.Index.Nodes)
 	}
-	slog.Info("subscription data loaded", "sources", len(states), "users", users, "nodes", nodes)
+	slog.Info("subscription data loaded",
+		"reason", reason,
+		"sources", len(states),
+		"sequences", formatSourceSequences(states),
+		"users", users,
+		"nodes", nodes,
+	)
+}
+
+func formatSourceSequences(states []SourceState) string {
+	if len(states) == 0 {
+		return "-"
+	}
+	parts := make([]string, 0, len(states))
+	for _, state := range states {
+		if state.Snapshot != nil {
+			parts = append(parts, fmt.Sprintf("%s:%d", state.Name, state.Snapshot.Sequence))
+			continue
+		}
+		parts = append(parts, state.Name+":none")
+	}
+	return strings.Join(parts, ",")
 }
 
 // Run 启动监听并处理收件目录，直到 ctx 结束。
@@ -147,7 +168,7 @@ func (s *Server) poll(running Config) {
 	if config.Addr() != running.Addr() {
 		slog.Warn("listen address changed; restart proxystack-web-sub to apply")
 	}
-	s.reload(config)
+	s.reload(config, "poll")
 }
 
 type importResponse struct {
@@ -223,7 +244,7 @@ func (s *Server) handleBundleImport(w http.ResponseWriter, r *http.Request) {
 		if loadErr != nil {
 			err = loadErr
 		} else {
-			s.reload(fresh)
+			s.reload(fresh, "publish")
 			s.signature = s.dataSignature()
 		}
 	}
@@ -467,5 +488,5 @@ func (s *Server) Refresh() {
 		s.mu.Unlock()
 		return
 	}
-	s.reload(config)
+	s.reload(config, "refresh")
 }

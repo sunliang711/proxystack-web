@@ -74,6 +74,8 @@ func TestSubserverStartupLogsVersion(t *testing.T) {
 	require.Contains(t, out, "subscription server started")
 	require.Contains(t, out, "version="+version.Current().Version)
 	require.Contains(t, out, "commit="+version.Current().Commit)
+	require.Contains(t, out, "subscription data loaded")
+	require.Contains(t, out, "reason=startup")
 }
 
 func TestSubserverPullAndImportLogsExcludeToken(t *testing.T) {
@@ -89,6 +91,8 @@ func TestSubserverPullAndImportLogsExcludeToken(t *testing.T) {
 	require.Equal(t, http.StatusCreated, importRec.Code)
 	require.Contains(t, logs.String(), "subscription bundle imported")
 	require.Contains(t, logs.String(), "sequence=5")
+	require.Contains(t, logs.String(), "reason=publish")
+	require.Contains(t, logs.String(), "sequences=main:5")
 
 	// 1. 合法订阅拉取：经本机反代，取 X-Forwarded-For 最后一跳并记录用户与格式，不泄露 token。
 	req := httptest.NewRequest(http.MethodGet, "/s/fake-label/"+userToken+"/surge", nil)
