@@ -188,6 +188,11 @@ func validateSubscription(issues *Issues, doc *Document) {
 				issues.add("templates."+field, "%s", err.Error())
 			}
 		}
+		if doc.Templates.Policy != nil {
+			for format, err := range sub.ValidateCustomization(*doc.Templates.Policy) {
+				issues.add("templates.policy."+format, "%s", err.Error())
+			}
+		}
 	}
 }
 

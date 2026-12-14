@@ -148,30 +148,7 @@ type SurgeManaged struct {
 
 // Render 按格式渲染订阅。override 非空时使用该模板文本代替内置模板。
 func Render(format string, index Index, user string, override string, managed SurgeManaged) (string, error) {
-	context, err := BuildTemplateContext(index, user)
-	if err != nil {
-		return "", err
-	}
-	if format == FormatSurge {
-		surgeContext := buildSurgeTemplateContext(NodesForUser(index, user))
-		context["surge_proxy_lines"] = surgeContext.proxyLines
-		context["surge_proxy_names"] = surgeContext.proxyNames
-		context["surge_region_groups"] = surgeContext.regionGroups
-		context["managed_config_url"] = managed.URL
-		context["managed_config_interval"] = managed.Interval
-		context["managed_config_strict"] = strconv.FormatBool(managed.Strict)
-	}
-	name := TemplateNameFor(format)
-	source := override
-	if source == "" {
-		if source, err = BuiltinTemplate(name); err != nil {
-			return "", err
-		}
-	}
-	if err := registerTemplateFilters(); err != nil {
-		return "", err
-	}
-	return renderTemplateText(name, source, context)
+	return RenderWithPolicy(format, index, user, override, FormatPolicy{}, managed)
 }
 
 // BuildTemplateContext 生成三类订阅模板共享上下文。

@@ -37,8 +37,7 @@ Manual Relay = socks5, proxy.example.com, 24001, demo-user, demo-pass, udp-relay
 
 wgHome = wireguard, section-name=wgHome
 wgChiefOffice = wireguard, section-name=wgChiefOffice
-#tsHome = tailscale, section-name=Home
-#tsChiefOffice = tailscale, section-name=ChiefOffice
+ts = tailscale, section-name=Tailscale
 
 # wireguard 占位符，在module中覆盖
 [WireGuard wgHome]
@@ -56,11 +55,9 @@ dns-server = 10.1.1.1
 mtu = 1420
 peer = (public-key = 8Ih1UZSITx3LaNIuotXCaC0SmkVb8cxUDXnBTgF9RRw=, allowed-ips = "0.0.0.0/0, ::0/0", endpoint = example.cc:51820, keepalive = 30)
 
-#[Tailscale Home]
-#auth-key = tskey-auth-xxxxxx
-
-#[Tailscale ChiefOffice]
-#auth-key = tskey-auth-xxxxxx
+# tailscale 占位符，在module中覆盖
+[Tailscale Tailscale]
+auth-key = tskey-auth-xxx
 
 [Proxy Group]
 ProxyList = select, AutoGroup, DIRECT, 🌐 其他地区, Manual Relay, icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/surge.webp
@@ -95,8 +92,8 @@ GlobalMedia = select, ProxyList, DIRECT, 🌐 其他地区, Manual Relay, icon-u
 SpeedtestGroup = select, ProxyList, DIRECT, 🌐 其他地区, Manual Relay, icon-url=https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/HKMTMedia.png
 Game = select, ProxyList, DIRECT, 🌐 其他地区, Manual Relay, icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/game.png
 Overseas = select, ProxyList, DIRECT, 🌐 其他地区, Manual Relay, icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/overseas.png
-LAN10_1_1 = select, DIRECT, wgHome,icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/lan.png
-LAN10_2 = select, DIRECT, wgChiefOffice,icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/lan.png
+LAN10_1_1 = select, ts, DIRECT, wgHome, icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/lan.png
+LAN10_2 = select, ts, DIRECT, wgChiefOffice, icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/lan.png
 China = select, DIRECT, ProxyList, AutoGroup, Manual Relay, icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/china.png
 ADS = select, REJECT, DIRECT, 🌐 其他地区, Manual Relay, icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/ads.png
 

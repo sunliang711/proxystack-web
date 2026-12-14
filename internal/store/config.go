@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"proxystack-web/internal/configdoc"
+	"proxystack-web/internal/generator/sub"
 	"proxystack-web/internal/store/dbq"
 )
 
@@ -359,6 +360,18 @@ func loadSubscription(ctx context.Context, q *dbq.Queries, doc *configdoc.Docume
 		case "surge":
 			doc.Templates.Surge = row.Content
 		}
+		if row.Policy != "" {
+			var fp sub.FormatPolicy
+			if err := json.Unmarshal([]byte(row.Policy), &fp); err != nil {
+				return fmt.Errorf("sub template policy %s is corrupt: %w", row.Format, err)
+			}
+			if !fp.IsZero() {
+				if doc.Templates.Policy == nil {
+					doc.Templates.Policy = &sub.Customization{}
+				}
+				doc.Templates.Policy.SetForFormat(row.Format, fp)
+			}
+		}
 	}
 	return nil
 }
@@ -402,12 +415,22 @@ func saveSubscription(ctx context.Context, q *dbq.Queries, doc *configdoc.Docume
 		source.ID = id
 	}
 	if doc.Templates != nil {
+		policies := doc.Templates.PolicyOrZero()
 		for format, content := range map[string]string{"clash": doc.Templates.Clash, "premium": doc.Templates.Premium, "surge": doc.Templates.Surge} {
+			fp := policies.ForFormat(format)
 			var err error
-			if content == "" {
+			if content == "" && fp.IsZero() {
 				err = q.DeleteSubTemplate(ctx, format)
 			} else {
-				err = q.PutSubTemplate(ctx, dbq.PutSubTemplateParams{Format: format, Content: content})
+				policyJSON := ""
+				if !fp.IsZero() {
+					data, marshalErr := json.Marshal(fp)
+					if marshalErr != nil {
+						return marshalErr
+					}
+					policyJSON = string(data)
+				}
+				err = q.PutSubTemplate(ctx, dbq.PutSubTemplateParams{Format: format, Content: content, Policy: policyJSON})
 			}
 			if err != nil {
 				return err

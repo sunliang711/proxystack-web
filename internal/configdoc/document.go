@@ -4,7 +4,10 @@
 // 实体带有数据库 ID（导出时清空），引用一律写名字，改名时由本包同步改写引用方。
 package configdoc
 
-import "proxystack-web/internal/domain"
+import (
+	"proxystack-web/internal/domain"
+	"proxystack-web/internal/generator/sub"
+)
 
 // 文件头常量。
 const (
@@ -128,11 +131,42 @@ type RemoteSource struct {
 	Enabled bool   `json:"enabled" yaml:"enabled"`
 }
 
-// Templates 是三种订阅格式的自定义模板，空字符串表示使用内置模板。
+// Templates 是三种订阅格式的自定义模板与精细化控制覆盖配置。
+// 原始模板为空字符串且对应精细配置为空时使用内置默认模板。
 type Templates struct {
-	Clash   string `json:"clash" yaml:"clash,omitempty"`
-	Premium string `json:"premium" yaml:"premium,omitempty"`
-	Surge   string `json:"surge" yaml:"surge,omitempty"`
+	Clash   string             `json:"clash" yaml:"clash,omitempty"`
+	Premium string             `json:"premium" yaml:"premium,omitempty"`
+	Surge   string             `json:"surge" yaml:"surge,omitempty"`
+	Policy  *sub.Customization `json:"policy,omitempty" yaml:"policy,omitempty"`
+}
+
+// IsZero 判断模板和精细配置是否均为空。
+func (t Templates) IsZero() bool {
+	return t.Clash == "" && t.Premium == "" && t.Surge == "" && (t.Policy == nil || t.Policy.IsZero())
+}
+
+// PolicyOrZero 返回精细化配置（为空时返回已初始化零值）。
+func (t Templates) PolicyOrZero() sub.Customization {
+	if t.Policy == nil {
+		var out sub.Customization
+		out.Normalize()
+		return out
+	}
+	out := *t.Policy
+	out.Normalize()
+	return out
+}
+
+// Normalize 规范化模板精细配置；全空时置为 nil 以保持序列化工整。
+func (t *Templates) Normalize() {
+	if t.Policy == nil {
+		return
+	}
+	if t.Policy.IsZero() {
+		t.Policy = nil
+		return
+	}
+	t.Policy.Normalize()
 }
 
 // Encryption 描述口令加密参数。

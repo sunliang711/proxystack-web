@@ -318,13 +318,18 @@ func (s *Service) mergeRemoteNodes(doc *configdoc.Document, states []dbq.RemoteS
 // subscriptionData 把配置中的用户和订阅设置连同节点组成本机的订阅数据。
 func subscriptionData(doc *configdoc.Document, nodes []sub.Node, now time.Time) *subscription.Snapshot {
 	settings := doc.Settings.Subscription
+	var policyCopy *sub.Customization
+	if doc.Templates.Policy != nil && !doc.Templates.Policy.IsZero() {
+		p := *doc.Templates.Policy
+		policyCopy = &p
+	}
 	data := &subscription.Snapshot{
 		Source: settings.SourceName, GeneratedAt: now.UTC(),
 		Settings: subscription.Settings{
 			PublicBaseURL: settings.PublicBaseURL, SurgeManaged: settings.SurgeManaged, Interval: settings.Interval,
 			Strict: settings.Strict, DisabledResponse: settings.DisabledResponse,
 		},
-		Templates: subscription.Templates{Clash: doc.Templates.Clash, Premium: doc.Templates.Premium, Surge: doc.Templates.Surge},
+		Templates: subscription.Templates{Clash: doc.Templates.Clash, Premium: doc.Templates.Premium, Surge: doc.Templates.Surge, Policy: policyCopy},
 		Users:     []subscription.User{},
 		Nodes:     nodes,
 	}
@@ -437,6 +442,11 @@ func (s *Service) UserSubscriptionLinks(ctx context.Context, id int64) (*Subscri
 
 // PreviewSubscription 用给定模板（为空时使用当前模板）渲染某个用户的订阅，供模板页和用户页预览。
 func (s *Service) PreviewSubscription(ctx context.Context, userID int64, format string, override *string) (string, error) {
+	return s.PreviewSubscriptionWithPolicy(ctx, userID, format, override, nil)
+}
+
+// PreviewSubscriptionWithPolicy 用给定原始模板覆盖或精细化策略预览某个用户的订阅。
+func (s *Service) PreviewSubscriptionWithPolicy(ctx context.Context, userID int64, format string, override *string, overridePolicy *sub.FormatPolicy) (string, error) {
 	snapshot, err := s.subscription(ctx)
 	if err != nil {
 		return "", err
@@ -454,11 +464,18 @@ func (s *Service) PreviewSubscription(ctx context.Context, userID int64, format 
 	if override != nil {
 		template = *override
 	}
+	var policy sub.FormatPolicy
+	if source.Policy != nil {
+		policy = source.Policy.ForFormat(format)
+	}
+	if overridePolicy != nil {
+		policy = *overridePolicy
+	}
 	base := snapshot.view.BaseURL(nil)
 	if base == "" {
 		base = "http://<订阅端地址>"
 	}
-	text, err := snapshot.view.Render(snapshot.doc.Users[index].Name, format, template, base+subscription.Path(user.Name, "<token>", sub.FormatSurge))
+	text, err := snapshot.view.RenderWithPolicy(snapshot.doc.Users[index].Name, format, template, policy, base+subscription.Path(user.Name, "<token>", sub.FormatSurge))
 	if err != nil {
 		return "", &FieldError{Field: "content", Message: err.Error()}
 	}

@@ -703,6 +703,210 @@
         ],
         "type": "object"
       },
+      "BuiltinExtraProxy": {
+        "additionalProperties": false,
+        "properties": {
+          "default_enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "options": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "raw_line": {
+            "type": "string"
+          },
+          "section_lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "section_name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "default_enabled",
+          "id",
+          "name",
+          "type"
+        ],
+        "type": "object"
+      },
+      "BuiltinManifest": {
+        "additionalProperties": false,
+        "properties": {
+          "default_final_target": {
+            "type": "string"
+          },
+          "default_header": {
+            "type": "string"
+          },
+          "default_region_groups": {
+            "$ref": "#/components/schemas/RegionGroupsConfig"
+          },
+          "default_rule_set_base_url": {
+            "type": "string"
+          },
+          "default_test_url": {
+            "type": "string"
+          },
+          "extra_proxies": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinExtraProxy"
+            },
+            "type": "array"
+          },
+          "format": {
+            "type": "string"
+          },
+          "group_order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "proxy_groups": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinProxyGroup"
+            },
+            "type": "array"
+          },
+          "rule_providers": {
+            "items": {
+              "$ref": "#/components/schemas/RuleProviderSpec"
+            },
+            "type": "array"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinRuleItem"
+            },
+            "type": "array"
+          },
+          "supports_extra_proxies": {
+            "type": "boolean"
+          },
+          "supports_rule_providers": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "format",
+          "supports_rule_providers",
+          "supports_extra_proxies",
+          "default_header",
+          "default_test_url",
+          "default_final_target",
+          "default_region_groups",
+          "extra_proxies",
+          "proxy_groups",
+          "group_order",
+          "rule_providers",
+          "rules"
+        ],
+        "type": "object"
+      },
+      "BuiltinProxyGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "default_enabled": {
+            "type": "boolean"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "interval": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "proxies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "timeout": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tolerance": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "default_enabled",
+          "name",
+          "type",
+          "proxies"
+        ],
+        "type": "object"
+      },
+      "BuiltinRuleItem": {
+        "additionalProperties": false,
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "default_enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_pack": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "rule_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sample_rules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "default_enabled"
+        ],
+        "type": "object"
+      },
       "BundleStatus": {
         "additionalProperties": false,
         "properties": {
@@ -999,6 +1203,21 @@
           "password",
           "role"
         ],
+        "type": "object"
+      },
+      "Customization": {
+        "additionalProperties": false,
+        "properties": {
+          "clash": {
+            "$ref": "#/components/schemas/FormatPolicy"
+          },
+          "premium": {
+            "$ref": "#/components/schemas/FormatPolicy"
+          },
+          "surge": {
+            "$ref": "#/components/schemas/FormatPolicy"
+          }
+        },
         "type": "object"
       },
       "DayUsage": {
@@ -1806,6 +2025,42 @@
         },
         "type": "object"
       },
+      "ExtraProxySpec": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "options": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "raw_line": {
+            "type": "string"
+          },
+          "section_lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "section_name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type"
+        ],
+        "type": "object"
+      },
       "FieldChange": {
         "additionalProperties": false,
         "properties": {
@@ -1822,6 +2077,129 @@
         "required": [
           "path"
         ],
+        "type": "object"
+      },
+      "FormatPolicy": {
+        "additionalProperties": false,
+        "properties": {
+          "custom_extra_proxies": {
+            "items": {
+              "$ref": "#/components/schemas/ExtraProxySpec"
+            },
+            "type": "array"
+          },
+          "custom_groups": {
+            "items": {
+              "$ref": "#/components/schemas/ProxyGroupSpec"
+            },
+            "type": "array"
+          },
+          "custom_rule_providers": {
+            "items": {
+              "$ref": "#/components/schemas/RuleProviderSpec"
+            },
+            "type": "array"
+          },
+          "custom_rules": {
+            "items": {
+              "$ref": "#/components/schemas/RuleSpec"
+            },
+            "type": "array"
+          },
+          "disabled_extra_proxies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "disabled_groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "disabled_rule_providers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "disabled_rules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "enabled_extra_proxies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "enabled_groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "enabled_rules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "extra_proxy_overrides": {
+            "items": {
+              "$ref": "#/components/schemas/ExtraProxySpec"
+            },
+            "type": "array"
+          },
+          "final_target": {
+            "type": "string"
+          },
+          "group_order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "group_overrides": {
+            "items": {
+              "$ref": "#/components/schemas/ProxyGroupSpec"
+            },
+            "type": "array"
+          },
+          "header_override": {
+            "type": "string"
+          },
+          "region_groups": {
+            "$ref": "#/components/schemas/RegionGroupsConfig"
+          },
+          "rule_order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rule_overrides": {
+            "items": {
+              "$ref": "#/components/schemas/RuleOverride"
+            },
+            "type": "array"
+          },
+          "rule_provider_overrides": {
+            "items": {
+              "$ref": "#/components/schemas/RuleProviderSpec"
+            },
+            "type": "array"
+          },
+          "rule_set_base_url": {
+            "type": "string"
+          },
+          "test_url": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "Group": {
@@ -3891,6 +4269,50 @@
         ],
         "type": "object"
       },
+      "ProxyGroupSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "icon": {
+            "type": "string"
+          },
+          "interval": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "proxies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "timeout": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tolerance": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "proxies"
+        ],
+        "type": "object"
+      },
       "ProxyTestResult": {
         "additionalProperties": false,
         "properties": {
@@ -4111,6 +4533,30 @@
         "required": [
           "findings"
         ],
+        "type": "object"
+      },
+      "RegionGroupsConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "interval": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "timeout": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tolerance": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "Release": {
@@ -4484,6 +4930,77 @@
           "value",
           "target",
           "no_resolve"
+        ],
+        "type": "object"
+      },
+      "RuleOverride": {
+        "additionalProperties": false,
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "RuleProviderSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "behavior": {
+            "type": "string"
+          },
+          "interval": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "RuleSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "placement": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rule"
         ],
         "type": "object"
       },
@@ -5767,7 +6284,7 @@
         "additionalProperties": false,
         "properties": {
           "content": {
-            "description": "为空时预览内置模板",
+            "description": "为空时使用精细化配置或内置模板",
             "type": "string"
           },
           "format": {
@@ -5777,6 +6294,10 @@
               "surge"
             ],
             "type": "string"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/FormatPolicy",
+            "description": "可选精细化配置，预览未保存改动时传入"
           },
           "user_id": {
             "format": "int64",
@@ -5795,6 +6316,9 @@
         "properties": {
           "clash": {
             "type": "string"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/Customization"
           },
           "premium": {
             "type": "string"
@@ -5818,11 +6342,18 @@
           },
           "current": {
             "$ref": "#/components/schemas/Templates"
+          },
+          "manifests": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/BuiltinManifest"
+            },
+            "type": "object"
           }
         },
         "required": [
           "current",
-          "builtin"
+          "builtin",
+          "manifests"
         ],
         "type": "object"
       },

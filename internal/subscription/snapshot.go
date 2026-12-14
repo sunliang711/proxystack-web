@@ -44,15 +44,23 @@ type Settings struct {
 	DisabledResponse string `json:"disabled_response"`
 }
 
-// Templates 是自定义模板，空字符串表示使用内置模板。
+// Templates 是自定义模板与精细化控制覆盖配置；原始模板为空且对应精细配置为空时使用内置模板。
 type Templates struct {
-	Clash   string `json:"clash"`
-	Premium string `json:"premium"`
-	Surge   string `json:"surge"`
+	Clash   string             `json:"clash"`
+	Premium string             `json:"premium"`
+	Surge   string             `json:"surge"`
+	Policy  *sub.Customization `json:"policy,omitempty"`
 }
 
 func (t Templates) forFormat(format string) string {
 	return map[string]string{sub.FormatClash: t.Clash, sub.FormatPremium: t.Premium, sub.FormatSurge: t.Surge}[format]
+}
+
+func (t Templates) policyForFormat(format string) sub.FormatPolicy {
+	if t.Policy == nil {
+		return sub.FormatPolicy{}
+	}
+	return t.Policy.ForFormat(format)
 }
 
 // User 是订阅用户。订阅端只需要鉴权和判断能否提供订阅，不含用量和额度。
@@ -109,6 +117,11 @@ func (s *Snapshot) Validate() error {
 		}
 		if err := node.Validate(); err != nil {
 			return fmt.Errorf("node %s: %w", node.ID, err)
+		}
+	}
+	if s.Templates.Policy != nil {
+		for format, err := range sub.ValidateCustomization(*s.Templates.Policy) {
+			return fmt.Errorf("templates.policy.%s: %w", format, err)
 		}
 	}
 	return nil
@@ -218,7 +231,7 @@ func (v *View) Serve(token, format string, requestURL *url.URL, now time.Time) *
 	if len(sub.NodesForUser(v.Index, user.Name)) == 0 {
 		return &Response{Status: http.StatusNotFound, Code: "not_found"}
 	}
-	body, err := v.Render(user.Name, format, v.Templates.forFormat(format), v.BaseURL(requestURL)+Path(user.Name, token, sub.FormatSurge))
+	body, err := v.RenderWithPolicy(user.Name, format, v.Templates.forFormat(format), v.Templates.policyForFormat(format), v.BaseURL(requestURL)+Path(user.Name, token, sub.FormatSurge))
 	if err != nil {
 		slog.Error("render subscription", "user", user.Name, "format", format, "err", err)
 		var templateErr sub.TemplateError
@@ -230,13 +243,18 @@ func (v *View) Serve(token, format string, requestURL *url.URL, now time.Time) *
 	return &Response{Status: http.StatusOK, Body: []byte(body), Headers: v.headers(user, format)}
 }
 
-// Render 用给定模板渲染用户的订阅；managedURL 是 Surge managed 首行的地址（关闭 managed 时忽略）。
+// Render 用给定模板结合已存精细化策略渲染用户的订阅；managedURL 是 Surge managed 首行的地址（关闭 managed 时忽略）。
 func (v *View) Render(user, format, template, managedURL string) (string, error) {
+	return v.RenderWithPolicy(user, format, template, v.Templates.policyForFormat(format), managedURL)
+}
+
+// RenderWithPolicy 用给定原始模板覆盖与精细化策略渲染用户的订阅。
+func (v *View) RenderWithPolicy(user, format, template string, policy sub.FormatPolicy, managedURL string) (string, error) {
 	managed := sub.SurgeManaged{Interval: v.Settings.Interval, Strict: v.Settings.Strict}
 	if format == sub.FormatSurge && v.Settings.SurgeManaged {
 		managed.URL = managedURL
 	}
-	return sub.Render(format, v.Index, user, template, managed)
+	return sub.RenderWithPolicy(format, v.Index, user, template, policy, managed)
 }
 
 // headers 返回客户端识别的响应头：文件名和更新间隔。

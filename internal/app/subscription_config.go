@@ -42,9 +42,10 @@ func (s *Service) SaveRemoteSources(ctx context.Context, actor Actor, sources []
 	return doc.RemoteSources, nil
 }
 
-// SaveTemplates 保存自定义订阅模板；空字符串恢复内置模板。
+// SaveTemplates 保存自定义订阅模板与精细化控制策略；全空时恢复内置模板。
 func (s *Service) SaveTemplates(ctx context.Context, actor Actor, templates configdoc.Templates) (*configdoc.Templates, error) {
 	change := &ConfigChange{Action: ActionConfigTemplates, Object: "templates", Summary: "保存订阅模板", Scope: "templates"}
+	templates.Normalize()
 	doc, err := s.mutateConfig(ctx, actor, change, func(doc *configdoc.Document) error {
 		doc.Templates = &templates
 		return nil

@@ -350,6 +350,7 @@ type StackEgressHealth struct {
 type SubTemplate struct {
 	Format  string `json:"format"`
 	Content string `json:"content"`
+	Policy  string `json:"policy"`
 }
 
 type Task struct {

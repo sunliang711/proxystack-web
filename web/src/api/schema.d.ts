@@ -2432,6 +2432,60 @@ export interface components {
             /** @enum {string} */
             listed: "" | "global" | "user";
         };
+        BuiltinExtraProxy: {
+            default_enabled: boolean;
+            id: string;
+            name: string;
+            options?: {
+                [key: string]: unknown;
+            };
+            raw_line?: string;
+            section_lines?: string[];
+            section_name?: string;
+            type: string;
+        };
+        BuiltinManifest: {
+            default_final_target: string;
+            default_header: string;
+            default_region_groups: components["schemas"]["RegionGroupsConfig"];
+            default_rule_set_base_url?: string;
+            default_test_url: string;
+            extra_proxies: components["schemas"]["BuiltinExtraProxy"][];
+            format: string;
+            group_order: string[];
+            proxy_groups: components["schemas"]["BuiltinProxyGroup"][];
+            rule_providers: components["schemas"]["RuleProviderSpec"][];
+            rules: components["schemas"]["BuiltinRuleItem"][];
+            supports_extra_proxies: boolean;
+            supports_rule_providers: boolean;
+        };
+        BuiltinProxyGroup: {
+            default_enabled: boolean;
+            icon?: string;
+            /** Format: int64 */
+            interval?: number;
+            name: string;
+            proxies: string[];
+            strategy?: string;
+            /** Format: int64 */
+            timeout?: number;
+            /** Format: int64 */
+            tolerance?: number;
+            type: string;
+            url?: string;
+        };
+        BuiltinRuleItem: {
+            comment?: string;
+            default_enabled: boolean;
+            id: string;
+            is_pack?: boolean;
+            label: string;
+            rule?: string;
+            /** Format: int64 */
+            rule_count?: number;
+            sample_rules?: string[];
+            target?: string;
+        };
         BundleStatus: {
             auto_publish_blocked: string;
             /** Format: int64 */
@@ -2513,6 +2567,11 @@ export interface components {
             /** @enum {string} */
             role: "admin" | "viewer";
             username: string;
+        };
+        Customization: {
+            clash?: components["schemas"]["FormatPolicy"];
+            premium?: components["schemas"]["FormatPolicy"];
+            surge?: components["schemas"]["FormatPolicy"];
         };
         DayUsage: {
             day: string;
@@ -2757,10 +2816,45 @@ export interface components {
             plain?: boolean;
             snapshot?: string;
         };
+        ExtraProxySpec: {
+            id: string;
+            name: string;
+            options?: {
+                [key: string]: unknown;
+            };
+            raw_line?: string;
+            section_lines?: string[];
+            section_name?: string;
+            type: string;
+        };
         FieldChange: {
             new?: string;
             old?: string;
             path: string;
+        };
+        FormatPolicy: {
+            custom_extra_proxies?: components["schemas"]["ExtraProxySpec"][];
+            custom_groups?: components["schemas"]["ProxyGroupSpec"][];
+            custom_rule_providers?: components["schemas"]["RuleProviderSpec"][];
+            custom_rules?: components["schemas"]["RuleSpec"][];
+            disabled_extra_proxies?: string[];
+            disabled_groups?: string[];
+            disabled_rule_providers?: string[];
+            disabled_rules?: string[];
+            enabled_extra_proxies?: string[];
+            enabled_groups?: string[];
+            enabled_rules?: string[];
+            extra_proxy_overrides?: components["schemas"]["ExtraProxySpec"][];
+            final_target?: string;
+            group_order?: string[];
+            group_overrides?: components["schemas"]["ProxyGroupSpec"][];
+            header_override?: string;
+            region_groups?: components["schemas"]["RegionGroupsConfig"];
+            rule_order?: string[];
+            rule_overrides?: components["schemas"]["RuleOverride"][];
+            rule_provider_overrides?: components["schemas"]["RuleProviderSpec"][];
+            rule_set_base_url?: string;
+            test_url?: string;
         };
         Group: {
             /** Format: int64 */
@@ -3315,6 +3409,20 @@ export interface components {
             name: string;
             type: string;
         };
+        ProxyGroupSpec: {
+            icon?: string;
+            /** Format: int64 */
+            interval?: number;
+            name: string;
+            proxies: string[];
+            strategy?: string;
+            /** Format: int64 */
+            timeout?: number;
+            /** Format: int64 */
+            tolerance?: number;
+            type: string;
+            url?: string;
+        };
         ProxyTestResult: {
             /** @description 失败类型：proxy_connect、proxy_auth、timeout、tls、upstream、network、config */
             kind: string;
@@ -3376,6 +3484,16 @@ export interface components {
         };
         ReconcileOutputBody: {
             findings: string[];
+        };
+        RegionGroupsConfig: {
+            enabled?: boolean;
+            /** Format: int64 */
+            interval?: number;
+            /** Format: int64 */
+            timeout?: number;
+            /** Format: int64 */
+            tolerance?: number;
+            url?: string;
         };
         Release: {
             name: string;
@@ -3478,6 +3596,27 @@ export interface components {
             target: string;
             type: string;
             value: string;
+        };
+        RuleOverride: {
+            comment?: string;
+            id: string;
+            rule?: string;
+            target?: string;
+        };
+        RuleProviderSpec: {
+            behavior?: string;
+            /** Format: int64 */
+            interval?: number;
+            name: string;
+            path?: string;
+            type?: string;
+            url?: string;
+        };
+        RuleSpec: {
+            comment?: string;
+            id: string;
+            placement?: string;
+            rule: string;
         };
         Rules: {
             extra: components["schemas"]["Rule"][];
@@ -3859,21 +3998,27 @@ export interface components {
             total?: number;
         };
         TemplatePreviewInputBody: {
-            /** @description 为空时预览内置模板 */
+            /** @description 为空时使用精细化配置或内置模板 */
             content: string;
             /** @enum {string} */
             format: "clash" | "premium" | "surge";
+            /** @description 可选精细化配置，预览未保存改动时传入 */
+            policy?: components["schemas"]["FormatPolicy"];
             /** Format: int64 */
             user_id: number;
         };
         Templates: {
             clash: string;
+            policy?: components["schemas"]["Customization"];
             premium: string;
             surge: string;
         };
         TemplatesView: {
             builtin: components["schemas"]["Templates"];
             current: components["schemas"]["Templates"];
+            manifests: {
+                [key: string]: components["schemas"]["BuiltinManifest"];
+            };
         };
         TestNotificationOutputBody: {
             error: string;

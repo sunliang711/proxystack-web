@@ -1,23 +1,45 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
-  NAlert, NButton, NCard, NCollapse, NCollapseItem, NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSpace, NTab, NTabs, NTag, NText, useMessage,
+  NAlert, NButton, NCard, NCollapse, NCollapseItem, NPopconfirm, NRadioButton, NRadioGroup,
+  NSelect, NSpace, NTab, NTabPane, NTabs, NTag, NText, useMessage,
 } from 'naive-ui'
 import { api, saveBlob, splitProblem, type Schemas } from '../api/client'
 import CodeEditor from '../components/CodeEditor.vue'
 import EntityLink from '../components/EntityLink.vue'
 import { copyText } from '../util/clipboard'
+import PolicyBasePanel from './templates/PolicyBasePanel.vue'
+import PolicyGroupsPanel from './templates/PolicyGroupsPanel.vue'
+import PolicyProvidersPanel from './templates/PolicyProvidersPanel.vue'
+import PolicyRulesPanel from './templates/PolicyRulesPanel.vue'
+import {
+  clonePolicy, countPolicyEdits, emptyFormatPolicy, isPolicyEmpty, policySignature,
+  type Format, type FormatPolicy,
+} from './templates/policyHelpers'
 
-type Format = 'clash' | 'premium' | 'surge'
 const message = useMessage()
 const format = ref<Format>('clash')
+const sectionTab = ref<'groups' | 'rules' | 'providers' | 'base'>('groups')
 const formats: { value: Format; label: string; file: string }[] = [
   { value: 'clash', label: 'Clash', file: 'YAML' },
   { value: 'premium', label: 'Premium Clash', file: 'YAML' },
   { value: 'surge', label: 'Surge', file: 'conf' },
 ]
+
+interface DraftsState {
+  clash: string
+  premium: string
+  surge: string
+  policy: Record<Format, FormatPolicy>
+}
+
 const view = ref<Schemas['TemplatesView'] | null>(null)
-const drafts = ref<Record<Format, string>>({ clash: '', premium: '', surge: '' })
+const drafts = ref<DraftsState>({
+  clash: '',
+  premium: '',
+  surge: '',
+  policy: { clash: emptyFormatPolicy(), premium: emptyFormatPolicy(), surge: emptyFormatPolicy() },
+})
 const users = ref<Schemas['User'][]>([])
 const userId = ref<number | null>(null)
 const preview = ref('')
@@ -26,29 +48,62 @@ const saving = ref(false)
 const previewing = ref(false)
 let previewVersion = 0
 
+function syncDraftsFromView(data: Schemas['TemplatesView']) {
+  drafts.value = {
+    clash: data.current.clash,
+    premium: data.current.premium,
+    surge: data.current.surge,
+    policy: {
+      clash: clonePolicy(data.current.policy?.clash),
+      premium: clonePolicy(data.current.policy?.premium),
+      surge: clonePolicy(data.current.policy?.surge),
+    },
+  }
+}
+
 async function load() {
   const [templates, userList] = await Promise.all([api.GET('/api/sub-templates'), api.GET('/api/users')])
   view.value = templates.data ?? null
-  if (view.value) drafts.value = { ...view.value.current }
+  if (view.value) syncDraftsFromView(view.value)
   users.value = userList.data?.users ?? []
   userId.value ??= users.value[0]?.id ?? null
 }
 onMounted(load)
 
-const customized = (item: Format) => !!drafts.value[item]
-const changed = (item: Format) => !!view.value && drafts.value[item] !== view.value.current[item]
+const rawMode = (item: Format) => !!drafts.value[item]
+const policyCustomized = (item: Format) => !isPolicyEmpty(drafts.value.policy[item])
+const changed = (item: Format) => {
+  if (!view.value) return false
+  if (drafts.value[item] !== view.value.current[item]) return true
+  return policySignature(drafts.value.policy[item]) !== policySignature(view.value.current.policy?.[item])
+}
 const dirtyFormats = computed(() => formats.filter((item) => changed(item.value)))
 const dirty = computed(() => dirtyFormats.value.length > 0)
+const currentManifest = computed(() => view.value?.manifests?.[format.value] ?? null)
+const currentPolicy = computed(() => drafts.value.policy[format.value])
 const userOptions = computed(() => users.value.map((user) => ({ label: user.remark ? `${user.name}（${user.remark}）` : user.name, value: user.id! })))
 const editorLanguage = computed(() => (format.value === 'surge' ? 'text' : 'yaml'))
 const lineCount = (text: string) => (text ? text.split('\n').length : 0)
+
+watch(format, () => {
+  if (sectionTab.value === 'providers' && !currentManifest.value?.supports_rule_providers) {
+    sectionTab.value = 'groups'
+  }
+})
 
 async function runPreview() {
   if (!userId.value) return
   const version = previewVersion
   previewing.value = true
+  const fmt = format.value
+  const raw = drafts.value[fmt]
   const { data, error } = await api.POST('/api/sub-templates/preview', {
-    body: { format: format.value, user_id: userId.value, content: drafts.value[format.value] },
+    body: {
+      format: fmt,
+      user_id: userId.value,
+      content: raw,
+      policy: raw ? undefined : drafts.value.policy[fmt],
+    },
   })
   if (version !== previewVersion) return
   previewing.value = false
@@ -60,15 +115,20 @@ async function runPreview() {
   previewError.value = ''
   preview.value = data!.text
 }
+
 let timer: ReturnType<typeof setTimeout> | undefined
-watch([format, userId, () => drafts.value[format.value]], () => {
-  clearTimeout(timer)
-  previewVersion++
-  preview.value = ''
-  previewError.value = ''
-  previewing.value = !!userId.value
-  timer = setTimeout(runPreview, 400)
-})
+watch(
+  [format, userId, () => drafts.value[format.value], () => drafts.value.policy[format.value]],
+  () => {
+    clearTimeout(timer)
+    previewVersion++
+    preview.value = ''
+    previewError.value = ''
+    previewing.value = !!userId.value
+    timer = setTimeout(runPreview, 350)
+  },
+  { deep: true },
+)
 
 function downloadPreview() {
   if (!preview.value || previewing.value || previewError.value) return
@@ -87,11 +147,19 @@ async function save() {
     message.error([...splitProblem(error).global, ...Object.values(splitProblem(error).fields)].join('；'))
     return
   }
-  message.success('已保存，订阅立即使用新模板')
+  message.success('已保存，订阅立即使用新配置')
   load()
 }
+
 function discard() {
-  if (view.value) drafts.value[format.value] = view.value.current[format.value]
+  if (!view.value) return
+  const fmt = format.value
+  drafts.value[fmt] = view.value.current[fmt]
+  drafts.value.policy[fmt] = clonePolicy(view.value.current.policy?.[fmt])
+}
+
+function resetFinePolicy() {
+  drafts.value.policy[format.value] = emptyFormatPolicy()
 }
 
 /** Cmd/Ctrl+S 保存全部修改。 */
@@ -103,16 +171,15 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
-/** 内容区足够宽时模板与预览并排；较窄时用切换按钮在两者之间切换，避免预览被挤到页面下方。 */
+/** 内容区足够宽时编辑区与预览并排；较窄时用切换按钮在两者之间切换。 */
 const panel = ref<HTMLElement>()
 const wide = ref(true)
 const pane = ref<'template' | 'preview'>('template')
 let observer: ResizeObserver | undefined
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
-  observer = new ResizeObserver(([entry]) => { wide.value = (entry?.contentRect.width ?? 0) >= 960 })
+  observer = new ResizeObserver(([entry]) => { wide.value = (entry?.contentRect.width ?? 0) >= 1060 })
 })
-// 内容区在模板加载后才渲染，出现后再开始观察宽度。
 watch(panel, (element, previous) => {
   if (previous) observer?.unobserve(previous)
   if (element) observer?.observe(element)
@@ -124,7 +191,6 @@ onUnmounted(() => {
   observer?.disconnect()
 })
 
-/** 模板使用 Jinja 语法（{{ 变量 }}、{% for %}、{% if %}），可用的变量如下。 */
 const variables: { name: string; desc: string }[] = [
   { name: 'user', desc: '用户名' },
   { name: 'generated_at', desc: '订阅生成时间' },
@@ -155,7 +221,10 @@ async function copyVariable(name: string) {
           <span class="format-tab">
             {{ item.label }}
             <span v-if="changed(item.value)" class="dot dirty" title="有未保存的修改" />
-            <NTag v-else-if="view && customized(item.value)" size="tiny" :bordered="false" type="warning">自定义</NTag>
+            <NTag v-else-if="view && rawMode(item.value)" size="tiny" :bordered="false" type="warning">原始模板</NTag>
+            <NTag v-else-if="view && policyCustomized(item.value)" size="tiny" :bordered="false" type="info">
+              精细 {{ countPolicyEdits(drafts.policy[item.value]) }}
+            </NTag>
           </span>
         </NTab>
       </NTabs>
@@ -170,45 +239,77 @@ async function copyVariable(name: string) {
     <div v-if="view" ref="panel" class="templates-body">
       <div class="toolbar">
         <NSpace align="center" :size="8">
-          <NTag :type="customized(format) ? 'warning' : 'default'" size="small" :bordered="false">{{ customized(format) ? '自定义模板' : '内置模板' }}</NTag>
-          <NText depth="3" class="toolbar-note">{{ customized(format) ? '订阅按下方内容生成' : '内置模板只读；需要调整时基于它创建自定义模板' }}</NText>
+          <NTag :type="rawMode(format) ? 'warning' : policyCustomized(format) ? 'info' : 'default'" size="small" :bordered="false">
+            {{ rawMode(format) ? '原始模板覆盖' : policyCustomized(format) ? '精细化配置' : '默认精细配置' }}
+          </NTag>
+          <NText depth="3" class="toolbar-note">
+            {{
+              rawMode(format)
+                ? '当前由整页原始模板渲染；清空后可切回精细化积木配置'
+                : '按「内置默认清单 + 你的增量修改」实时拼装，面板升级可自动继承新增规则'
+            }}
+          </NText>
         </NSpace>
         <NSpace align="center" :size="8">
           <NButton v-if="changed(format)" size="small" quaternary @click="discard">撤销本页修改</NButton>
-          <NButton v-if="!customized(format)" size="small" type="primary" secondary @click="drafts[format] = view.builtin[format]">基于内置模板修改</NButton>
+          <template v-if="!rawMode(format)">
+            <NPopconfirm v-if="policyCustomized(format)" @positive-click="resetFinePolicy">
+              <template #trigger><NButton size="small">恢复默认清单</NButton></template>
+              清空当前格式的精细化改动，恢复全部内置默认？
+            </NPopconfirm>
+            <NButton size="small" secondary @click="drafts[format] = view.builtin[format]">切换到原始模板模式</NButton>
+          </template>
           <NPopconfirm v-else @positive-click="drafts[format] = ''">
-            <template #trigger><NButton size="small">恢复内置模板</NButton></template>
-            清空自定义内容，恢复使用内置模板？保存后生效。
+            <template #trigger><NButton size="small" type="primary" secondary>切回精细化配置</NButton></template>
+            清空整页原始模板文本，改用精细化配置模式？
           </NPopconfirm>
           <NRadioGroup v-if="!wide" v-model:value="pane" size="small" aria-label="显示内容">
-            <NRadioButton value="template">模板</NRadioButton>
+            <NRadioButton value="template">配置</NRadioButton>
             <NRadioButton value="preview">预览</NRadioButton>
           </NRadioGroup>
         </NSpace>
       </div>
 
-      <NCollapse class="syntax-help">
-        <NCollapseItem title="模板语法与可用变量" name="help">
-          <NText depth="3" class="help-intro">模板使用 Jinja 语法：<code v-pre>{{ 变量 }}</code> 输出变量，<code v-pre>{% for x in 列表 %}…{% endfor %}</code> 循环，<code v-pre>{% if 条件 %}…{% endif %}</code> 判断。点击变量名复制。</NText>
-          <div class="variable-grid">
-            <button v-for="item in variables" :key="item.name" type="button" class="variable" @click="copyVariable(item.name)">
-              <code>{{ item.name }}</code>
-              <span>{{ item.desc }}</span>
-            </button>
-          </div>
-          <NText depth="3" class="help-intro">{{ filters }}</NText>
-        </NCollapseItem>
-      </NCollapse>
-
       <div class="editors" :class="{ stacked: !wide }">
         <section v-show="wide || pane === 'template'" class="editor-pane">
-          <div class="pane-head">
-            <NText strong>模板</NText>
-            <NText depth="3" class="pane-meta">{{ lineCount(customized(format) ? drafts[format] : view.builtin[format]) }} 行 · {{ formats.find((item) => item.value === format)!.file }}</NText>
-          </div>
-          <CodeEditor v-if="customized(format)" v-model:value="drafts[format]" :language="editorLanguage" min-height="var(--template-editor-height)" />
-          <CodeEditor v-else :value="view.builtin[format]" :language="editorLanguage" readonly min-height="var(--template-editor-height)" />
+          <template v-if="rawMode(format)">
+            <NCollapse class="syntax-help">
+              <NCollapseItem title="模板语法与可用变量（原始模板模式）" name="help">
+                <NText depth="3" class="help-intro">模板使用 Jinja 语法：<code v-pre>{{ 变量 }}</code> 输出变量，<code v-pre>{% for x in 列表 %}…{% endfor %}</code> 循环，<code v-pre>{% if 条件 %}…{% endif %}</code> 判断。点击变量名复制。</NText>
+                <div class="variable-grid">
+                  <button v-for="item in variables" :key="item.name" type="button" class="variable" @click="copyVariable(item.name)">
+                    <code>{{ item.name }}</code>
+                    <span>{{ item.desc }}</span>
+                  </button>
+                </div>
+                <NText depth="3" class="help-intro">{{ filters }}</NText>
+              </NCollapseItem>
+            </NCollapse>
+            <div class="pane-head">
+              <NText strong>原始模板</NText>
+              <NText depth="3" class="pane-meta">{{ lineCount(drafts[format]) }} 行 · {{ formats.find((item) => item.value === format)!.file }}</NText>
+            </div>
+            <CodeEditor v-model:value="drafts[format]" :language="editorLanguage" min-height="var(--template-editor-height)" />
+          </template>
+
+          <template v-else-if="currentManifest">
+            <NTabs v-model:value="sectionTab" type="segment" size="small">
+              <NTabPane name="groups" tab="Proxy Groups（代理组）">
+                <PolicyGroupsPanel :manifest="currentManifest" :policy="currentPolicy" />
+              </NTabPane>
+              <NTabPane name="rules" tab="Rules（分流规则）">
+                <PolicyRulesPanel :manifest="currentManifest" :policy="currentPolicy" />
+              </NTabPane>
+              <NTabPane v-if="currentManifest.supports_rule_providers" name="providers" tab="Rule Providers（规则集）">
+                <PolicyProvidersPanel :manifest="currentManifest" :policy="currentPolicy" />
+              </NTabPane>
+              <NTabPane name="base" :tab="currentManifest.supports_extra_proxies ? '静态代理与基础' : '基础配置'">
+                <PolicyBasePanel :manifest="currentManifest" :policy="currentPolicy" />
+              </NTabPane>
+            </NTabs>
+          </template>
         </section>
+
         <section v-show="wide || pane === 'preview'" class="editor-pane">
           <div class="pane-head">
             <NText strong>预览</NText>
@@ -229,7 +330,7 @@ async function copyVariable(name: string) {
 
 <style scoped>
 .templates-panel {
-  --template-editor-height: clamp(320px, calc(100vh - 380px), 720px);
+  --template-editor-height: clamp(360px, calc(100vh - 340px), 740px);
   --code-editor-max-height: var(--template-editor-height);
 }
 .format-tabs { margin-bottom: -1px; }
@@ -252,7 +353,7 @@ async function copyVariable(name: string) {
 .variable:hover { border-color: var(--ps-accent); background: var(--ps-accent-soft); }
 .variable code { font-size: 12px; color: var(--ps-accent); }
 .variable span { font-size: 12px; color: var(--ps-muted); }
-.editors { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.editors { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 16px; }
 .editors.stacked { grid-template-columns: minmax(0, 1fr); }
 .editor-pane { display: grid; gap: 8px; min-width: 0; align-content: start; }
 .pane-head { display: flex; align-items: center; gap: 8px; min-height: 30px; }

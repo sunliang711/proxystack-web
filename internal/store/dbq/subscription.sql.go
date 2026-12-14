@@ -180,7 +180,7 @@ func (q *Queries) ListRemoteSources(ctx context.Context) ([]RemoteSource, error)
 }
 
 const listSubTemplates = `-- name: ListSubTemplates :many
-SELECT format, content FROM sub_templates
+SELECT format, content, policy FROM sub_templates
 `
 
 func (q *Queries) ListSubTemplates(ctx context.Context) ([]SubTemplate, error) {
@@ -192,7 +192,7 @@ func (q *Queries) ListSubTemplates(ctx context.Context) ([]SubTemplate, error) {
 	var items []SubTemplate
 	for rows.Next() {
 		var i SubTemplate
-		if err := rows.Scan(&i.Format, &i.Content); err != nil {
+		if err := rows.Scan(&i.Format, &i.Content, &i.Policy); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -232,17 +232,18 @@ func (q *Queries) PutRemoteSourceState(ctx context.Context, arg PutRemoteSourceS
 }
 
 const putSubTemplate = `-- name: PutSubTemplate :exec
-INSERT INTO sub_templates (format, content) VALUES (?, ?)
-ON CONFLICT (format) DO UPDATE SET content = excluded.content
+INSERT INTO sub_templates (format, content, policy) VALUES (?, ?, ?)
+ON CONFLICT (format) DO UPDATE SET content = excluded.content, policy = excluded.policy
 `
 
 type PutSubTemplateParams struct {
 	Format  string `json:"format"`
 	Content string `json:"content"`
+	Policy  string `json:"policy"`
 }
 
 func (q *Queries) PutSubTemplate(ctx context.Context, arg PutSubTemplateParams) error {
-	_, err := q.db.ExecContext(ctx, putSubTemplate, arg.Format, arg.Content)
+	_, err := q.db.ExecContext(ctx, putSubTemplate, arg.Format, arg.Content, arg.Policy)
 	return err
 }
 

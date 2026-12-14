@@ -263,13 +263,13 @@ func PlanImport(current, incoming *Document, opts ImportOptions) (*ImportPlan, e
 		}
 		plan.Entries = append(plan.Entries, entry)
 	}
-	if incoming.Templates != nil && *incoming.Templates != (Templates{}) {
+	if incoming.Templates != nil && !incoming.Templates.IsZero() {
 		entry := ImportEntry{Key: "templates", Kind: "templates", Name: "templates", Action: ActionOverwrite, PortChanges: []PortChange{}}
 		if excluded(entry.Key) {
 			entry.Action = ActionExcluded
 		} else {
-			templates := *incoming.Templates
-			result.Templates = &templates
+			cloned := incoming.Clone().Templates
+			result.Templates = cloned
 		}
 		plan.Entries = append(plan.Entries, entry)
 	}

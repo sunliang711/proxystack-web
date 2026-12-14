@@ -48,8 +48,9 @@ type uninstallTargetInput struct {
 }
 
 type TemplatesView struct {
-	Current configdoc.Templates `json:"current"`
-	Builtin configdoc.Templates `json:"builtin"`
+	Current   configdoc.Templates            `json:"current"`
+	Builtin   configdoc.Templates            `json:"builtin"`
+	Manifests map[string]sub.BuiltinManifest `json:"manifests"`
 }
 
 type templatesOutput struct {
@@ -58,9 +59,10 @@ type templatesOutput struct {
 
 type templatePreviewInput struct {
 	Body struct {
-		Format  string `json:"format" enum:"clash,premium,surge"`
-		UserID  int64  `json:"user_id"`
-		Content string `json:"content" doc:"为空时预览内置模板"`
+		Format  string            `json:"format" enum:"clash,premium,surge"`
+		UserID  int64             `json:"user_id"`
+		Content string            `json:"content" doc:"为空时使用精细化配置或内置模板"`
+		Policy  *sub.FormatPolicy `json:"policy,omitempty" doc:"可选精细化配置，预览未保存改动时传入"`
 	}
 }
 
@@ -214,11 +216,22 @@ func registerSubscription(api huma.API, s *Server) {
 			if err != nil {
 				return nil, toHTTPError(err)
 			}
-			out := &templatesOutput{Body: TemplatesView{Current: *doc.Templates}}
+			current := *doc.Templates
+			policy := current.PolicyOrZero()
+			current.Policy = &policy
+			out := &templatesOutput{Body: TemplatesView{
+				Current:   current,
+				Manifests: map[string]sub.BuiltinManifest{},
+			}}
 			for format, target := range map[string]*string{sub.FormatClash: &out.Body.Builtin.Clash, sub.FormatPremium: &out.Body.Builtin.Premium, sub.FormatSurge: &out.Body.Builtin.Surge} {
 				if *target, err = sub.BuiltinTemplate(sub.TemplateNameFor(format)); err != nil {
 					return nil, toHTTPError(err)
 				}
+				manifest, err := sub.GetBuiltinManifest(format)
+				if err != nil {
+					return nil, toHTTPError(err)
+				}
+				out.Body.Manifests[format] = manifest
 			}
 			return out, nil
 		})
@@ -228,11 +241,14 @@ func registerSubscription(api huma.API, s *Server) {
 			if err != nil {
 				return nil, toHTTPError(err)
 			}
-			return &struct{ Body configdoc.Templates }{Body: *templates}, nil
+			out := *templates
+			policy := out.PolicyOrZero()
+			out.Policy = &policy
+			return &struct{ Body configdoc.Templates }{Body: out}, nil
 		})
 	huma.Register(api, reg(huma.Operation{OperationID: "previewTemplate", Method: http.MethodPost, Path: "/api/sub-templates/preview", Summary: "用指定模板预览某个用户的订阅"}),
 		func(ctx context.Context, in *templatePreviewInput) (*textOutput, error) {
-			text, err := s.svc.PreviewSubscription(ctx, in.Body.UserID, in.Body.Format, &in.Body.Content)
+			text, err := s.svc.PreviewSubscriptionWithPolicy(ctx, in.Body.UserID, in.Body.Format, &in.Body.Content, in.Body.Policy)
 			if err != nil {
 				return nil, toHTTPError(err)
 			}

@@ -80,6 +80,8 @@ func (d *Document) Normalize() {
 	}
 	if d.Templates == nil {
 		d.Templates = &Templates{}
+	} else {
+		d.Templates.Normalize()
 	}
 	if d.Safekeep != nil {
 		d.Safekeep.Normalize()

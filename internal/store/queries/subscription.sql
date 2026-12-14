@@ -27,8 +27,8 @@ RETURNING id;
 SELECT * FROM sub_templates;
 
 -- name: PutSubTemplate :exec
-INSERT INTO sub_templates (format, content) VALUES (?, ?)
-ON CONFLICT (format) DO UPDATE SET content = excluded.content;
+INSERT INTO sub_templates (format, content, policy) VALUES (?, ?, ?)
+ON CONFLICT (format) DO UPDATE SET content = excluded.content, policy = excluded.policy;
 
 -- name: DeleteSubTemplate :exec
 DELETE FROM sub_templates WHERE format = ?;
