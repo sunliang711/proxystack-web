@@ -293,7 +293,7 @@ async function copyVariable(name: string) {
           </template>
 
           <template v-else-if="currentManifest">
-            <NTabs v-model:value="sectionTab" type="segment" size="small">
+            <NTabs v-model:value="sectionTab" type="segment" size="small" class="accent-segment">
               <NTabPane name="groups" tab="Proxy Groups（代理组）">
                 <PolicyGroupsPanel :manifest="currentManifest" :policy="currentPolicy" />
               </NTabPane>
