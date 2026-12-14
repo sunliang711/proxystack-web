@@ -302,7 +302,7 @@ const intervalOptions = [
 ]
 const scheduleDuration = ref(1800)
 const customMinutes = ref(10)
-const scheduleInterval = ref(20)
+const scheduleInterval = ref(60)
 const versionPattern = /^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/
 const versionValid = computed(() => scheduleMode.value === 'latest' || versionPattern.test(scheduleVersion.value.trim()))
 // 目标版本的示例取当前版本号；开发构建的版本号不是语义化版本时退回固定示例。

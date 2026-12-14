@@ -25,7 +25,7 @@ const (
 	SelfUpgradeIdle      = "idle"
 
 	defaultSelfUpgradeTimeoutSeconds  = 300
-	defaultSelfUpgradeIntervalSeconds = 20
+	defaultSelfUpgradeIntervalSeconds = 60
 	minSelfUpgradeTimeoutSeconds      = 30
 	maxSelfUpgradeTimeoutSeconds      = 24 * 60 * 60
 	minSelfUpgradeIntervalSeconds     = 5
