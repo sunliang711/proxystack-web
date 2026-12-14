@@ -102,7 +102,8 @@ func (s *Server) Run(ctx context.Context) error {
 	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: maxHeaders}
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("subscription server started", "addr", config.Addr(), "dir", s.Layout.Dir)
+		info := version.Current()
+		slog.Info("subscription server started", "version", info.Version, "commit", info.Commit, "addr", config.Addr(), "dir", s.Layout.Dir)
 		errCh <- srv.Serve(listener)
 	}()
 	s.signature = s.dataSignature()
@@ -243,6 +244,8 @@ func (s *Server) handleBundleImport(w http.ResponseWriter, r *http.Request) {
 	if result.Already {
 		status, code = http.StatusOK, "already_imported"
 	}
+	slog.Info("subscription bundle imported", "source", result.Snapshot.Source, "sequence", result.Snapshot.Sequence,
+		"previous", result.Previous, "status", code)
 	writeJSON(w, status, importResponse{
 		Status: code, Source: result.Snapshot.Source, Sequence: result.Snapshot.Sequence, PreviousSequence: result.Previous,
 		GeneratedAt: result.Snapshot.GeneratedAt, Users: len(result.Snapshot.Users), Nodes: len(result.Snapshot.Nodes),
@@ -371,7 +374,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/subscription-bundles/import", s.handleBundleImport)
 	serveSubscription := func(w http.ResponseWriter, r *http.Request) {
 		format := r.PathValue("format")
+		remote := requestClientIP(r)
+		ua := r.UserAgent()
 		if !formats[format] {
+			slog.Warn("subscription request rejected", "format", format, "status", http.StatusNotFound, "code", "not_found", "remote", remote, "ua", ua)
 			writeError(w, http.StatusNotFound, "not_found", "unknown subscription format")
 			return
 		}
@@ -379,6 +385,7 @@ func (s *Server) Handler() http.Handler {
 		view := s.view
 		s.mu.RUnlock()
 		if view == nil {
+			slog.Warn("subscription request rejected", "format", format, "status", http.StatusServiceUnavailable, "code", "index_unavailable", "remote", remote, "ua", ua)
 			writeError(w, http.StatusServiceUnavailable, "index_unavailable", "subscription is not available")
 			return
 		}
@@ -387,14 +394,21 @@ func (s *Server) Handler() http.Handler {
 		if r.Header.Get("X-Forwarded-Proto") == "https" {
 			requestURL.Scheme = "https"
 		}
-		result := view.Serve(r.PathValue("token"), format, requestURL, s.now())
+		token := r.PathValue("token")
+		userName := ""
+		if user := view.UserByToken(token); user != nil {
+			userName = user.Name
+		}
+		result := view.Serve(token, format, requestURL, s.now())
 		if result.Code != "" {
+			slog.Warn("subscription request rejected", "user", userName, "format", format, "status", result.Status, "code", result.Code, "remote", remote, "ua", ua)
 			writeError(w, result.Status, result.Code, map[string]string{
 				"forbidden": "invalid subscription token", "not_found": "subscription not found",
 				"template_error": "subscription template is not available",
 			}[result.Code])
 			return
 		}
+		slog.Info("subscription served", "user", userName, "format", format, "status", result.Status, "bytes", len(result.Body), "remote", remote, "ua", ua)
 		for key, value := range result.Headers {
 			w.Header().Set(key, value)
 		}
@@ -418,6 +432,27 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
+}
+
+// requestClientIP 提取客户端 IP：直连为本机反代时采信 X-Forwarded-For 的最后一跳或 X-Real-IP。
+func requestClientIP(r *http.Request) string {
+	direct := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		direct = host
+	}
+	if ip := net.ParseIP(direct); ip != nil && ip.IsLoopback() {
+		if values := r.Header.Values("X-Forwarded-For"); len(values) > 0 {
+			hops := strings.Split(values[len(values)-1], ",")
+			last := strings.TrimSpace(hops[len(hops)-1])
+			if net.ParseIP(last) != nil {
+				return last
+			}
+		}
+		if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(realIP) != nil {
+			return realIP
+		}
+	}
+	return direct
 }
 
 // Refresh 立即处理收件目录并重新加载配置和订阅包。
