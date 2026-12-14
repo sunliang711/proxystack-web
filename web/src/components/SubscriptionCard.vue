@@ -36,6 +36,11 @@ async function showLinks() {
   }
 }
 
+function openableLink(url: string): string | undefined {
+  const trimmed = url.trim()
+  return /^https?:\/\//i.test(trimmed) ? trimmed : undefined
+}
+
 async function copy(text: string) {
   try {
     await copyText(text)
@@ -91,6 +96,17 @@ watch([format, () => props.userId, expanded], (_, __, onCleanup) => {
           <NInputGroup>
             <NInput :value="links.links[key]" :input-props="{ 'aria-label': `${label} 订阅链接` }" readonly />
             <NButton :aria-label="`复制 ${label} 订阅链接`" @click="copy(links.links[key])">复制</NButton>
+            <NButton
+              tag="a"
+              :href="openableLink(links.links[key])"
+              target="_blank"
+              rel="noopener noreferrer"
+              :disabled="!openableLink(links.links[key])"
+              :title="openableLink(links.links[key]) ? '在浏览器新标签页打开' : '请先在系统设置 → 订阅中配置订阅端对外地址'"
+              :aria-label="`在浏览器中打开 ${label} 订阅链接`"
+            >
+              打开
+            </NButton>
             <NButton :aria-label="`显示 ${label} 订阅二维码`" @click="qr = links.links[key]">二维码</NButton>
           </NInputGroup>
         </NFormItem>
