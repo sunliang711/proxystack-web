@@ -75,3 +75,29 @@ test('extractRuleTarget 正确处理带括号的复合规则与尾随标志', ()
   assert.equal(helpers.extractRuleTarget('RULE-SET,https://a/b.list,China,extended-matching'), 'China')
   assert.equal(helpers.extractRuleTarget('AND,((DOMAIN,a.com),(DOMAIN,b.com)),ProxyList'), 'ProxyList')
 })
+
+test('管理端行注释的增删改名、签名对比与清理行为正确', () => {
+  const notes = helpers.emptyFormatNotes()
+  const baseSig = helpers.notesSignature(notes)
+
+  helpers.setNote(notes, 'groups', 'ProxyList', '  主力代理组  ')
+  assert.equal(helpers.getNote(notes, 'groups', 'ProxyList'), '主力代理组')
+  assert.notEqual(helpers.notesSignature(notes), baseSig)
+
+  helpers.renameNote(notes, 'groups', 'ProxyList', 'MainProxy', '已改名')
+  assert.equal(helpers.getNote(notes, 'groups', 'ProxyList'), '')
+  assert.equal(helpers.getNote(notes, 'groups', 'MainProxy'), '已改名')
+
+  helpers.setNote(notes, 'rules', 'custom_1', '规则说明')
+  helpers.setNote(notes, 'rules', 'lan_10_1_1', '内置规则说明')
+  helpers.pruneCustomNotes(notes, {
+    custom_groups: [{ name: 'MainProxy', type: 'select', proxies: ['DIRECT'] }],
+    custom_rules: [{ id: 'custom_1', rule: 'DOMAIN,a.com,DIRECT' }],
+  })
+  assert.equal(helpers.getNote(notes, 'groups', 'MainProxy'), '')
+  assert.equal(helpers.getNote(notes, 'rules', 'custom_1'), '')
+  assert.equal(helpers.getNote(notes, 'rules', 'lan_10_1_1'), '内置规则说明')
+
+  helpers.deleteNote(notes, 'rules', 'lan_10_1_1')
+  assert.equal(helpers.notesSignature(notes), baseSig)
+})

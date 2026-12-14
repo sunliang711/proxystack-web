@@ -219,6 +219,8 @@ func registerSubscription(api huma.API, s *Server) {
 			current := *doc.Templates
 			policy := current.PolicyOrZero()
 			current.Policy = &policy
+			notes := current.NotesOrZero()
+			current.Notes = &notes
 			out := &templatesOutput{Body: TemplatesView{
 				Current:   current,
 				Manifests: map[string]sub.BuiltinManifest{},
@@ -244,6 +246,8 @@ func registerSubscription(api huma.API, s *Server) {
 			out := *templates
 			policy := out.PolicyOrZero()
 			out.Policy = &policy
+			notes := out.NotesOrZero()
+			out.Notes = &notes
 			return &struct{ Body configdoc.Templates }{Body: out}, nil
 		})
 	huma.Register(api, reg(huma.Operation{OperationID: "previewTemplate", Method: http.MethodPost, Path: "/api/sub-templates/preview", Summary: "用指定模板预览某个用户的订阅"}),

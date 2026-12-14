@@ -2079,6 +2079,36 @@
         ],
         "type": "object"
       },
+      "FormatNotes": {
+        "additionalProperties": false,
+        "properties": {
+          "extra_proxies": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "groups": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "rule_providers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "rules": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
       "FormatPolicy": {
         "additionalProperties": false,
         "properties": {
@@ -6280,6 +6310,21 @@
         ],
         "type": "object"
       },
+      "TemplateNotes": {
+        "additionalProperties": false,
+        "properties": {
+          "clash": {
+            "$ref": "#/components/schemas/FormatNotes"
+          },
+          "premium": {
+            "$ref": "#/components/schemas/FormatNotes"
+          },
+          "surge": {
+            "$ref": "#/components/schemas/FormatNotes"
+          }
+        },
+        "type": "object"
+      },
       "TemplatePreviewInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -6316,6 +6361,9 @@
         "properties": {
           "clash": {
             "type": "string"
+          },
+          "notes": {
+            "$ref": "#/components/schemas/TemplateNotes"
           },
           "policy": {
             "$ref": "#/components/schemas/Customization"

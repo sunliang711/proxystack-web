@@ -5,18 +5,26 @@ import {
   NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSpace, NSwitch, NTag, NText, type DataTableColumns,
 } from 'naive-ui'
 import OrderedPicker from '../../components/OrderedPicker.vue'
+import { rowNoteTip } from '../../util/table'
 import {
-  moveArrayItem, resolveExtraProxies, resolveProxyGroups, toggleProxyGroup,
+  deleteNote, getNote, moveArrayItem, renameNote, resolveExtraProxies, resolveProxyGroups, setNote, toggleProxyGroup,
   TOKEN_ALL_PROXIES, TOKEN_REGION_GROUPS,
-  type BuiltinManifest, type FormatPolicy, type ProxyGroupRow, type ProxyGroupSpec,
+  type BuiltinManifest, type FormatNotes, type FormatPolicy, type ProxyGroupRow, type ProxyGroupSpec,
 } from './policyHelpers'
 
-const props = defineProps<{ manifest: BuiltinManifest; policy: FormatPolicy }>()
+const props = defineProps<{ manifest: BuiltinManifest; policy: FormatPolicy; notes: FormatNotes }>()
 
 const search = ref('')
-const editing = ref<{ mode: 'builtin' | 'custom'; name: string; draft: ProxyGroupSpec } | null>(null)
+const editing = ref<{
+  mode: 'builtin' | 'custom'
+  wasBuiltinUnmodified: boolean
+  initialSpecJSON: string
+  name: string
+  draft: ProxyGroupSpec
+  note: string
+} | null>(null)
 const editingRegion = ref(false)
-const regionDraft = ref({ url: '', interval: 120, tolerance: 200, timeout: 15 })
+const regionDraft = ref({ url: '', interval: 120, tolerance: 200, timeout: 15, note: '' })
 
 const rows = computed(() => resolveProxyGroups(props.manifest, props.policy))
 const filteredRows = computed(() => {
@@ -25,7 +33,8 @@ const filteredRows = computed(() => {
   return rows.value.filter((row) =>
     row.key.toLowerCase().includes(q) ||
     row.spec.type.toLowerCase().includes(q) ||
-    row.spec.proxies.some((p) => p.toLowerCase().includes(q)),
+    row.spec.proxies.some((p) => p.toLowerCase().includes(q)) ||
+    getNote(props.notes, 'groups', row.key).toLowerCase().includes(q),
   )
 })
 
@@ -59,6 +68,7 @@ const columns = computed<DataTableColumns<ProxyGroupRow>>(() => [
           row.isRegionSlot ? '地区自动分组（@region_groups）' : row.key,
         ),
         row.origin === 'modified' ? h(NTag, { size: 'tiny', bordered: false, type: 'warning' }, () => '已改') : null,
+        rowNoteTip(getNote(props.notes, 'groups', row.key)),
       ]),
   },
   {
@@ -105,6 +115,8 @@ function moveGroup(index: number, delta: number) {
 function openCreate() {
   editing.value = {
     mode: 'custom',
+    wasBuiltinUnmodified: false,
+    initialSpecJSON: '',
     name: '',
     draft: {
       name: '',
@@ -117,6 +129,7 @@ function openCreate() {
       strategy: '',
       icon: '',
     },
+    note: '',
   }
 }
 
@@ -129,14 +142,19 @@ function openEdit(row: ProxyGroupRow) {
       interval: rg.interval || def.interval || 120,
       tolerance: rg.tolerance || def.tolerance || 200,
       timeout: rg.timeout || def.timeout || 15,
+      note: getNote(props.notes, 'groups', row.key),
     }
     editingRegion.value = true
     return
   }
+  const draft: ProxyGroupSpec = JSON.parse(JSON.stringify(row.spec))
   editing.value = {
     mode: row.origin === 'custom' ? 'custom' : 'builtin',
+    wasBuiltinUnmodified: row.origin === 'builtin',
+    initialSpecJSON: JSON.stringify(draft),
     name: row.key,
-    draft: JSON.parse(JSON.stringify(row.spec)),
+    draft,
+    note: getNote(props.notes, 'groups', row.key),
   }
 }
 
@@ -153,13 +171,16 @@ function onTypeChange(type: string) {
 
 function saveGroup() {
   if (!editing.value) return
-  const { mode, name, draft } = editing.value
+  const { mode, wasBuiltinUnmodified, initialSpecJSON, name, draft, note } = editing.value
   draft.name = draft.name.trim()
   if (!draft.name) return
   if (mode === 'builtin') {
-    const overrides = (props.policy.group_overrides ?? []).filter((item) => item.name !== name)
-    overrides.push(draft)
-    props.policy.group_overrides = overrides
+    if (!wasBuiltinUnmodified || JSON.stringify(draft) !== initialSpecJSON) {
+      const overrides = (props.policy.group_overrides ?? []).filter((item) => item.name !== name)
+      overrides.push(draft)
+      props.policy.group_overrides = overrides
+    }
+    setNote(props.notes, 'groups', name, note)
   } else {
     const list = [...(props.policy.custom_groups ?? [])]
     const idx = list.findIndex((item) => item.name === name)
@@ -172,6 +193,7 @@ function saveGroup() {
       list.push(draft)
     }
     props.policy.custom_groups = list
+    renameNote(props.notes, 'groups', name, draft.name, note)
   }
   editing.value = null
 }
@@ -183,6 +205,7 @@ function resetGroup(name: string) {
 function deleteCustomGroup(name: string) {
   props.policy.custom_groups = (props.policy.custom_groups ?? []).filter((item) => item.name !== name)
   props.policy.group_order = (props.policy.group_order ?? []).filter((k) => k !== name)
+  deleteNote(props.notes, 'groups', name)
 }
 
 function saveRegionSettings() {
@@ -193,6 +216,7 @@ function saveRegionSettings() {
     tolerance: regionDraft.value.tolerance,
     timeout: regionDraft.value.timeout,
   }
+  setNote(props.notes, 'groups', TOKEN_REGION_GROUPS, regionDraft.value.note)
   editingRegion.value = false
 }
 </script>
@@ -253,6 +277,9 @@ function saveRegionSettings() {
           <NFormItem v-if="manifest.format !== 'clash'" label="图标 URL">
             <NInput v-model:value="editing.draft.icon" clearable placeholder="https://..." />
           </NFormItem>
+          <NFormItem label="注释" feedback="仅在管理端悬停查看，不会写入订阅配置文件">
+            <NInput v-model:value="editing!.note" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="可选说明" />
+          </NFormItem>
         </NForm>
         <template #footer>
           <NSpace justify="end">
@@ -277,6 +304,9 @@ function saveRegionSettings() {
           </NFormItem>
           <NFormItem v-if="manifest.format === 'surge'" label="timeout">
             <NInputNumber v-model:value="regionDraft.timeout" :min="1" />
+          </NFormItem>
+          <NFormItem label="注释" feedback="仅在管理端悬停查看，不会写入订阅配置文件">
+            <NInput v-model:value="regionDraft.note" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="可选说明" />
           </NFormItem>
         </NForm>
         <template #footer>

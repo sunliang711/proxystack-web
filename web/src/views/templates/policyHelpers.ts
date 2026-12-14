@@ -2,6 +2,8 @@ import type { Schemas } from '../../api/client'
 
 export type Format = 'clash' | 'premium' | 'surge'
 export type FormatPolicy = Schemas['FormatPolicy']
+export type FormatNotes = Schemas['FormatNotes']
+export type NoteSection = 'groups' | 'rules' | 'rule_providers' | 'extra_proxies'
 export type BuiltinManifest = Schemas['BuiltinManifest']
 export type ExtraProxySpec = Schemas['ExtraProxySpec']
 export type ProxyGroupSpec = Schemas['ProxyGroupSpec']
@@ -460,4 +462,66 @@ export function moveArrayItem(list: string[], index: number, delta: number): str
   const [item] = next.splice(index, 1)
   next.splice(target, 0, item!)
   return next
+}
+
+export function emptyFormatNotes(): FormatNotes {
+  return { groups: {}, rules: {}, rule_providers: {}, extra_proxies: {} }
+}
+
+function cleanNoteRecord(input?: Record<string, string>): Record<string, string> {
+  const entries = Object.entries(input ?? {})
+    .map(([k, v]) => [k.trim(), v.trim()] as const)
+    .filter(([k, v]) => k !== '' && v !== '')
+    .sort(([a], [b]) => a.localeCompare(b))
+  return Object.fromEntries(entries)
+}
+
+export function cloneFormatNotes(notes?: FormatNotes | null): FormatNotes {
+  return {
+    groups: { ...(notes?.groups ?? {}) },
+    rules: { ...(notes?.rules ?? {}) },
+    rule_providers: { ...(notes?.rule_providers ?? {}) },
+    extra_proxies: { ...(notes?.extra_proxies ?? {}) },
+  }
+}
+
+export function notesSignature(notes?: FormatNotes | null): string {
+  return JSON.stringify({
+    groups: cleanNoteRecord(notes?.groups),
+    rules: cleanNoteRecord(notes?.rules),
+    rule_providers: cleanNoteRecord(notes?.rule_providers),
+    extra_proxies: cleanNoteRecord(notes?.extra_proxies),
+  })
+}
+
+export function getNote(notes: FormatNotes | undefined, section: NoteSection, key: string): string {
+  return notes?.[section]?.[key] ?? ''
+}
+
+export function setNote(notes: FormatNotes, section: NoteSection, key: string, value: string) {
+  const map = (notes[section] ??= {})
+  const trimmedKey = key.trim()
+  const trimmedVal = value.trim()
+  if (!trimmedKey || !trimmedVal) {
+    delete map[key]
+    if (trimmedKey) delete map[trimmedKey]
+    return
+  }
+  map[trimmedKey] = trimmedVal
+}
+
+export function deleteNote(notes: FormatNotes, section: NoteSection, key: string) {
+  if (notes[section]) delete notes[section]![key]
+}
+
+export function renameNote(notes: FormatNotes, section: NoteSection, oldKey: string, newKey: string, value: string) {
+  if (oldKey && oldKey !== newKey) deleteNote(notes, section, oldKey)
+  setNote(notes, section, newKey, value)
+}
+
+export function pruneCustomNotes(notes: FormatNotes, policy: FormatPolicy) {
+  for (const item of policy.custom_groups ?? []) deleteNote(notes, 'groups', item.name)
+  for (const item of policy.custom_rules ?? []) deleteNote(notes, 'rules', item.id)
+  for (const item of policy.custom_rule_providers ?? []) deleteNote(notes, 'rule_providers', item.name)
+  for (const item of policy.custom_extra_proxies ?? []) deleteNote(notes, 'extra_proxies', item.id)
 }

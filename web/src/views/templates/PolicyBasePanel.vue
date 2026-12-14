@@ -6,19 +6,23 @@ import {
 } from 'naive-ui'
 import YAML from 'yaml'
 import CodeEditor from '../../components/CodeEditor.vue'
+import { rowNoteTip } from '../../util/table'
 import {
-  DEFAULT_RULESET_BASE_URL, resolveExtraProxies, toggleExtraProxy, toggleProxyGroup, toggleRule,
-  type BuiltinManifest, type ExtraProxyRow, type ExtraProxySpec, type FormatPolicy,
+  DEFAULT_RULESET_BASE_URL, deleteNote, getNote, resolveExtraProxies, setNote, toggleExtraProxy, toggleProxyGroup, toggleRule,
+  type BuiltinManifest, type ExtraProxyRow, type ExtraProxySpec, type FormatNotes, type FormatPolicy,
 } from './policyHelpers'
 
-const props = defineProps<{ manifest: BuiltinManifest; policy: FormatPolicy }>()
+const props = defineProps<{ manifest: BuiltinManifest; policy: FormatPolicy; notes: FormatNotes }>()
 
 const editing = ref<{
   mode: 'builtin' | 'custom'
+  wasBuiltinUnmodified: boolean
+  initialSpecJSON: string
   id: string
   draft: ExtraProxySpec
   sectionText: string
   optionsYAML: string
+  note: string
   yamlError: string
 } | null>(null)
 
@@ -61,6 +65,7 @@ const columns = computed<DataTableColumns<ExtraProxyRow>>(() => [
       h(NSpace, { size: 6, align: 'center', wrap: false }, () => [
         h(NText, { strong: row.enabled, depth: row.enabled ? undefined : 3 }, () => row.spec.name),
         row.origin === 'modified' ? h(NTag, { size: 'tiny', bordered: false, type: 'warning' }, () => '已改') : null,
+        rowNoteTip(getNote(props.notes, 'extra_proxies', row.id)),
       ]),
   },
   { title: '类型', key: 'type', width: 100, render: (row) => row.spec.type },
@@ -102,10 +107,13 @@ function openCreate() {
     : { id: '', name: 'ts', type: 'tailscale', options: { hostname: 'mihomo-client', 'auth-key': 'tskey-auth-xxx', 'accept-routes': true, udp: true } }
   editing.value = {
     mode: 'custom',
+    wasBuiltinUnmodified: false,
+    initialSpecJSON: '',
     id: '',
     draft,
     sectionText: (draft.section_lines ?? []).join('\n'),
     optionsYAML: YAML.stringify(draft.options ?? {}),
+    note: '',
     yamlError: '',
   }
 }
@@ -114,17 +122,20 @@ function openEdit(row: ExtraProxyRow) {
   const draft: ExtraProxySpec = JSON.parse(JSON.stringify(row.spec))
   editing.value = {
     mode: row.origin === 'custom' ? 'custom' : 'builtin',
+    wasBuiltinUnmodified: row.origin === 'builtin',
+    initialSpecJSON: JSON.stringify(draft),
     id: row.id,
     draft,
     sectionText: (draft.section_lines ?? []).join('\n'),
     optionsYAML: YAML.stringify(draft.options ?? {}),
+    note: getNote(props.notes, 'extra_proxies', row.id),
     yamlError: '',
   }
 }
 
 function saveExtra() {
   if (!editing.value) return
-  const { mode, id, draft, sectionText, optionsYAML } = editing.value
+  const { mode, wasBuiltinUnmodified, initialSpecJSON, id, draft, sectionText, optionsYAML, note } = editing.value
   draft.name = draft.name.trim()
   if (!draft.name) return
   if (props.manifest.format === 'surge') {
@@ -145,9 +156,12 @@ function saveExtra() {
   }
   if (mode === 'builtin') {
     draft.id = id
-    const overrides = (props.policy.extra_proxy_overrides ?? []).filter((item) => item.id !== id)
-    overrides.push(draft)
-    props.policy.extra_proxy_overrides = overrides
+    if (!wasBuiltinUnmodified || JSON.stringify(draft) !== initialSpecJSON) {
+      const overrides = (props.policy.extra_proxy_overrides ?? []).filter((item) => item.id !== id)
+      overrides.push(draft)
+      props.policy.extra_proxy_overrides = overrides
+    }
+    setNote(props.notes, 'extra_proxies', id, note)
   } else {
     const customID = id || `extra_${Date.now().toString(36)}`
     draft.id = customID
@@ -156,6 +170,7 @@ function saveExtra() {
     if (idx >= 0) list[idx] = draft
     else list.push(draft)
     props.policy.custom_extra_proxies = list
+    setNote(props.notes, 'extra_proxies', customID, note)
   }
   editing.value = null
 }
@@ -166,6 +181,7 @@ function resetExtra(id: string) {
 
 function deleteCustomExtra(id: string) {
   props.policy.custom_extra_proxies = (props.policy.custom_extra_proxies ?? []).filter((item) => item.id !== id)
+  deleteNote(props.notes, 'extra_proxies', id)
 }
 </script>
 
@@ -262,6 +278,9 @@ function deleteCustomExtra(id: string) {
               <CodeEditor v-model:value="editing.optionsYAML" language="yaml" min-height="180px" />
             </NFormItem>
           </template>
+          <NFormItem label="注释" feedback="仅在管理端悬停查看，不会写入订阅配置文件">
+            <NInput v-model:value="editing!.note" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="可选说明" />
+          </NFormItem>
         </NForm>
         <template #footer>
           <NSpace justify="end">

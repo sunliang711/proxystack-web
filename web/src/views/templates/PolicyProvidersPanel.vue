@@ -4,22 +4,32 @@ import {
   NButton, NDataTable, NDrawer, NDrawerContent, NForm, NFormItem, NInput, NInputNumber,
   NPopconfirm, NSelect, NSpace, NSwitch, NTag, NText, type DataTableColumns,
 } from 'naive-ui'
+import { rowNoteTip } from '../../util/table'
 import {
-  DEFAULT_RULESET_BASE_URL, resolveRuleProviders,
-  type BuiltinManifest, type FormatPolicy, type RuleProviderRow, type RuleProviderSpec,
+  DEFAULT_RULESET_BASE_URL, deleteNote, getNote, renameNote, resolveRuleProviders, setNote,
+  type BuiltinManifest, type FormatNotes, type FormatPolicy, type RuleProviderRow, type RuleProviderSpec,
 } from './policyHelpers'
 
-const props = defineProps<{ manifest: BuiltinManifest; policy: FormatPolicy }>()
+const props = defineProps<{ manifest: BuiltinManifest; policy: FormatPolicy; notes: FormatNotes }>()
 
 const search = ref('')
-const editing = ref<{ mode: 'builtin' | 'custom'; name: string; draft: RuleProviderSpec } | null>(null)
+const editing = ref<{
+  mode: 'builtin' | 'custom'
+  wasBuiltinUnmodified: boolean
+  initialSpecJSON: string
+  name: string
+  draft: RuleProviderSpec
+  note: string
+} | null>(null)
 
 const rows = computed(() => resolveRuleProviders(props.manifest, props.policy))
 const filteredRows = computed(() => {
   const q = search.value.trim().toLowerCase()
   if (!q) return rows.value
   return rows.value.filter((row) =>
-    row.name.toLowerCase().includes(q) || (row.spec.url ?? '').toLowerCase().includes(q),
+    row.name.toLowerCase().includes(q) ||
+    (row.spec.url ?? '').toLowerCase().includes(q) ||
+    getNote(props.notes, 'rule_providers', row.name).toLowerCase().includes(q),
   )
 })
 
@@ -45,6 +55,7 @@ const columns = computed<DataTableColumns<RuleProviderRow>>(() => [
       h(NSpace, { size: 6, align: 'center', wrap: false }, () => [
         h(NText, { strong: row.enabled, depth: row.enabled ? undefined : 3 }, () => row.name),
         row.origin === 'modified' ? h(NTag, { size: 'tiny', bordered: false, type: 'warning' }, () => '已改') : null,
+        rowNoteTip(getNote(props.notes, 'rule_providers', row.name)),
       ]),
   },
   {
@@ -88,34 +99,45 @@ function toggleProvider(name: string, enabled: boolean) {
 function openCreate() {
   editing.value = {
     mode: 'custom',
+    wasBuiltinUnmodified: false,
+    initialSpecJSON: '',
     name: '',
     draft: { name: '', behavior: 'classical', type: 'http', url: '', path: '', interval: 86400 },
+    note: '',
   }
 }
 
 function openEdit(row: RuleProviderRow) {
+  const draft: RuleProviderSpec = JSON.parse(JSON.stringify(row.spec))
   editing.value = {
     mode: row.origin === 'custom' ? 'custom' : 'builtin',
+    wasBuiltinUnmodified: row.origin === 'builtin',
+    initialSpecJSON: JSON.stringify(draft),
     name: row.name,
-    draft: JSON.parse(JSON.stringify(row.spec)),
+    draft,
+    note: getNote(props.notes, 'rule_providers', row.name),
   }
 }
 
 function saveProvider() {
   if (!editing.value) return
-  const { mode, name, draft } = editing.value
+  const { mode, wasBuiltinUnmodified, initialSpecJSON, name, draft, note } = editing.value
   draft.name = draft.name.trim()
   if (!draft.name) return
   if (mode === 'builtin') {
-    const overrides = (props.policy.rule_provider_overrides ?? []).filter((item) => item.name !== name)
-    overrides.push(draft)
-    props.policy.rule_provider_overrides = overrides
+    if (!wasBuiltinUnmodified || JSON.stringify(draft) !== initialSpecJSON) {
+      const overrides = (props.policy.rule_provider_overrides ?? []).filter((item) => item.name !== name)
+      overrides.push(draft)
+      props.policy.rule_provider_overrides = overrides
+    }
+    setNote(props.notes, 'rule_providers', name, note)
   } else {
     const list = [...(props.policy.custom_rule_providers ?? [])]
     const idx = list.findIndex((item) => item.name === name)
     if (idx >= 0) list[idx] = draft
     else list.push(draft)
     props.policy.custom_rule_providers = list
+    renameNote(props.notes, 'rule_providers', name, draft.name, note)
   }
   editing.value = null
 }
@@ -126,6 +148,7 @@ function resetProvider(name: string) {
 
 function deleteCustomProvider(name: string) {
   props.policy.custom_rule_providers = (props.policy.custom_rule_providers ?? []).filter((item) => item.name !== name)
+  deleteNote(props.notes, 'rule_providers', name)
 }
 </script>
 
@@ -174,6 +197,9 @@ function deleteCustomProvider(name: string) {
           </NFormItem>
           <NFormItem label="interval">
             <NInputNumber v-model:value="editing!.draft.interval" :min="0" />
+          </NFormItem>
+          <NFormItem label="注释" feedback="仅在管理端悬停查看，不会写入订阅配置文件">
+            <NInput v-model:value="editing!.note" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="可选说明" />
           </NFormItem>
         </NForm>
         <template #footer>

@@ -117,3 +117,79 @@ func TestSubTemplatesPolicyAPIAndBundleServe(t *testing.T) {
 	require.Contains(t, string(served.Body), "type: tailscale")
 	require.Contains(t, string(served.Body), "DOMAIN-SUFFIX,example.org,DIRECT")
 }
+
+func TestSubTemplatesNotesAreManagementOnly(t *testing.T) {
+	h := newAdminHarness(t)
+
+	created := h.mustDo(http.MethodPost, "/api/users", configdoc.User{
+		Name: "bob", Enabled: true, ResetMode: "none", DailyLimitAction: "pause", Profiles: []configdoc.Profile{},
+	}, http.StatusCreated)
+	_ = created
+
+	res, body := h.do(http.MethodPut, "/api/manual-nodes", []configdoc.ManualNode{
+		{
+			User: "bob", Mode: configdoc.NodeStandard, Protocol: "socks5",
+			Server: "proxy.example.com", Port: 1080, Remark: "JP-Node",
+			Region: "JP", AuthType: "noauth", WSHeaders: map[string]string{},
+		},
+	})
+	require.Equal(t, http.StatusOK, res.StatusCode, body)
+
+	const (
+		groupNote    = "ADMIN_NOTE_PROXYLIST_ONLY"
+		ruleNote     = "ADMIN_NOTE_FINAL_ONLY"
+		providerNote = "ADMIN_NOTE_CLAUDE_PROVIDER_ONLY"
+		extraNote    = "ADMIN_NOTE_TS_ONLY"
+	)
+
+	res, saved := h.do(http.MethodPut, "/api/sub-templates", map[string]any{
+		"clash": "", "premium": "", "surge": "",
+		"notes": map[string]any{
+			"premium": map[string]any{
+				"groups":         map[string]any{"ProxyList": groupNote, "empty": "   "},
+				"rules":          map[string]any{"lan_10_1_1": ruleNote},
+				"rule_providers": map[string]any{"ClaudeRules": providerNote},
+				"extra_proxies":  map[string]any{"ts": extraNote},
+			},
+		},
+	})
+	require.Equal(t, http.StatusOK, res.StatusCode, saved)
+
+	res, fetched := h.do(http.MethodGet, "/api/sub-templates", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, fetched)
+	notes := fetched["current"].(map[string]any)["notes"].(map[string]any)["premium"].(map[string]any)
+	require.Equal(t, groupNote, notes["groups"].(map[string]any)["ProxyList"])
+	require.NotContains(t, notes["groups"].(map[string]any), "empty")
+	require.Equal(t, ruleNote, notes["rules"].(map[string]any)["lan_10_1_1"])
+	require.Equal(t, providerNote, notes["rule_providers"].(map[string]any)["ClaudeRules"])
+	require.Equal(t, extraNote, notes["extra_proxies"].(map[string]any)["ts"])
+
+	// 注释仅保存在管理端，不进入签名订阅包，也不渲染到配置文件中。
+	res, statusBody := h.do(http.MethodGet, "/api/sub-bundle", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, statusBody)
+	pubKey, err := subscription.ParsePublicKey(statusBody["public_key"].(string))
+	require.NoError(t, err)
+
+	req, err := http.NewRequest(http.MethodPost, h.base+"/api/sub-bundle/publish", nil)
+	require.NoError(t, err)
+	req.Header.Set(api.CSRFHeader, h.csrf)
+	bundleRes, err := h.client.Do(req)
+	require.NoError(t, err)
+	defer bundleRes.Body.Close()
+	require.Equal(t, http.StatusOK, bundleRes.StatusCode)
+	bundleBytes, err := io.ReadAll(bundleRes.Body)
+	require.NoError(t, err)
+
+	snap, err := subscription.Open(bundleBytes, func(string) (ed25519.PublicKey, error) { return pubKey, nil })
+	require.NoError(t, err)
+	require.Nil(t, snap.Templates.Policy)
+
+	view, err := subscription.Merge(snap, nil)
+	require.NoError(t, err)
+	reqURL, _ := url.Parse("https://sub.example.com")
+	served := view.Serve(snap.Users[0].Token, sub.FormatPremium, reqURL, time.Now())
+	require.Equal(t, http.StatusOK, served.Status)
+	for _, secret := range []string{groupNote, ruleNote, providerNote, extraNote} {
+		require.NotContains(t, string(served.Body), secret)
+	}
+}
