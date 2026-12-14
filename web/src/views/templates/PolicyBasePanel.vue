@@ -29,13 +29,14 @@ const showPremiumTailscaleHint = computed(() => {
   const tsEnabled = extraRows.value.some((item) => item.id === 'ts' && item.enabled)
   if (!tsEnabled) return false
   const lanGroupOff = !(props.policy.enabled_groups ?? []).includes('LAN10_1_1') || !(props.policy.enabled_groups ?? []).includes('LAN10_2')
-  const lanRuleOff = !(props.policy.enabled_rules ?? []).includes('lan_10_1_1') || !(props.policy.enabled_rules ?? []).includes('lan_10_2')
+  const lanRuleOff = !(props.policy.enabled_rules ?? []).includes('lan_10_1_1') || !(props.policy.enabled_rules ?? []).includes('lan_10_2') ||
+    !(props.policy.enabled_rules ?? []).includes('lan_10_1_1_dns') || !(props.policy.enabled_rules ?? []).includes('lan_10_2_dns')
   return lanGroupOff || lanRuleOff
 })
 
 function enablePremiumLanDefaults() {
   for (const group of ['LAN10_1_1', 'LAN10_2']) toggleProxyGroup(props.manifest, props.policy, group, true)
-  for (const rule of ['lan_10_1_1', 'lan_10_2']) toggleRule(props.manifest, props.policy, rule, true)
+  for (const rule of ['lan_10_1_1', 'lan_10_2', 'lan_10_1_1_dns', 'lan_10_2_dns', 'lan_192_168_dns']) toggleRule(props.manifest, props.policy, rule, true)
 }
 
 const columns = computed<DataTableColumns<ExtraProxyRow>>(() => [

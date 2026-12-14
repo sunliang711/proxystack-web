@@ -18,6 +18,12 @@ func TestBuiltinManifestsResolveAndValidate(t *testing.T) {
 		require.NotEmpty(t, manifest.ProxyGroups, format)
 		require.NotEmpty(t, manifest.Rules, format)
 
+		seenIDs := map[string]bool{}
+		for _, rule := range manifest.Rules {
+			require.False(t, seenIDs[rule.ID], "duplicate builtin rule id %s in %s", rule.ID, format)
+			seenIDs[rule.ID] = true
+		}
+
 		resolved, err := subgen.ResolvePolicy(format, subgen.FormatPolicy{})
 		require.NoError(t, err, format)
 		require.Equal(t, manifest.DefaultFinalTarget, resolved.FinalTarget, format)

@@ -322,6 +322,34 @@ func parsePremiumManifest() (BuiltinManifest, error) {
 			finalTarget = strings.TrimSpace(strings.TrimPrefix(ruleText, "MATCH,"))
 			continue
 		}
+		if strings.HasPrefix(ruleText, "RULE-SET,ChinaIPRules,") {
+			rules = append(rules,
+				BuiltinRuleItem{
+					ID:             "lan_10_1_1_dns",
+					Label:          "内网 10.1.1.0/24（DNS）",
+					Rule:           "IP-CIDR,10.1.1.0/24,LAN10_1_1",
+					Target:         "LAN10_1_1",
+					Comment:        "域名解析出 10.1.1.0/24 时走内网组（需先启用 ts 与 LAN10_1_1）",
+					DefaultEnabled: false,
+				},
+				BuiltinRuleItem{
+					ID:             "lan_10_2_dns",
+					Label:          "内网 10.2.0.0/16（DNS）",
+					Rule:           "IP-CIDR,10.2.0.0/16,LAN10_2",
+					Target:         "LAN10_2",
+					Comment:        "域名解析出 10.2.0.0/16 时走内网组（需先启用 ts 与 LAN10_2）",
+					DefaultEnabled: false,
+				},
+				BuiltinRuleItem{
+					ID:             "lan_192_168_dns",
+					Label:          "内网 192.168.0.0/16（DNS）",
+					Rule:           "IP-CIDR,192.168.0.0/16,DIRECT",
+					Target:         "DIRECT",
+					Comment:        "域名解析出 192.168.0.0/16 时直连",
+					DefaultEnabled: false,
+				},
+			)
+		}
 		target, _ := ruleTarget(ruleText)
 		id, label := builtinRuleIdentity(ruleText, idx)
 		rules = append(rules, BuiltinRuleItem{
@@ -605,11 +633,23 @@ func builtinRuleIdentity(ruleText string, index int) (string, string) {
 	}
 	if len(parts) >= 2 {
 		val := strings.TrimSpace(parts[1])
-		if strings.HasPrefix(val, "10.1.1.0/24") {
-			return "lan_10_1_1", "内网 10.1.1.0/24"
-		}
-		if strings.HasPrefix(val, "10.2.0.0/16") {
-			return "lan_10_2", "内网 10.2.0.0/16"
+		hasNoResolve := strings.Contains(strings.ToLower(ruleText), "no-resolve")
+		switch {
+		case strings.HasPrefix(val, "10.1.1.0/24"):
+			if hasNoResolve {
+				return "lan_10_1_1", "内网 10.1.1.0/24"
+			}
+			return "lan_10_1_1_dns", "内网 10.1.1.0/24（DNS）"
+		case strings.HasPrefix(val, "10.2.0.0/16"):
+			if hasNoResolve {
+				return "lan_10_2", "内网 10.2.0.0/16"
+			}
+			return "lan_10_2_dns", "内网 10.2.0.0/16（DNS）"
+		case strings.HasPrefix(val, "192.168.0.0/16"):
+			if hasNoResolve {
+				return "lan_192_168", "内网 192.168.0.0/16"
+			}
+			return "lan_192_168_dns", "内网 192.168.0.0/16（DNS）"
 		}
 		return fmt.Sprintf("rule_%s", sanitizeID(val)), val
 	}

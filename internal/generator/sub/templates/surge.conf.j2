@@ -158,7 +158,10 @@ RULE-SET,https://pub-dd72fbc6e3904a7faf46f1599a3a4f6c.r2.dev/surge/china.list,Ch
 # > 海外其它
 RULE-SET,https://pub-dd72fbc6e3904a7faf46f1599a3a4f6c.r2.dev/surge/overseas.list,Overseas
 
-# > 中国IP(会查询DNS，所以放到最后)
+# > 中国IP及域名解析出的内网IP(会查询DNS，所以放到最后)
+IP-CIDR,10.1.1.0/24,LAN10_1_1
+IP-CIDR,10.2.0.0/16,LAN10_2
+IP-CIDR,192.168.0.0/16,DIRECT
 RULE-SET,https://pub-dd72fbc6e3904a7faf46f1599a3a4f6c.r2.dev/surge/chinaIP.list,China
 # > 其他未分类流量
 FINAL,FinalList
