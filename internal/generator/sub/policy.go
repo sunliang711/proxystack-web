@@ -66,6 +66,7 @@ type RegionGroupsConfig struct {
 	Interval  int    `json:"interval,omitempty" yaml:"interval,omitempty"`
 	Tolerance int    `json:"tolerance,omitempty" yaml:"tolerance,omitempty"`
 	Timeout   int    `json:"timeout,omitempty" yaml:"timeout,omitempty"`
+	Comment   string `json:"comment,omitempty" yaml:"comment,omitempty"`
 }
 
 // ExtraProxySpec 描述内置或自定义的静态代理（如 Surge 的 wgHome/ts，Mihomo 的 tailscale 节点）。
@@ -77,6 +78,7 @@ type ExtraProxySpec struct {
 	SectionLines []string       `json:"section_lines,omitempty" yaml:"section_lines,omitempty"`
 	Options      map[string]any `json:"options,omitempty" yaml:"options,omitempty"`
 	RawLine      string         `json:"raw_line,omitempty" yaml:"raw_line,omitempty"`
+	Comment      string         `json:"comment,omitempty" yaml:"comment,omitempty"`
 }
 
 // ProxyGroupSpec 描述一个策略组（支持 @region_groups 与 @all_proxies 动态占位符）。
@@ -90,6 +92,7 @@ type ProxyGroupSpec struct {
 	Timeout   int      `json:"timeout,omitempty" yaml:"timeout,omitempty"`
 	Strategy  string   `json:"strategy,omitempty" yaml:"strategy,omitempty"`
 	Icon      string   `json:"icon,omitempty" yaml:"icon,omitempty"`
+	Comment   string   `json:"comment,omitempty" yaml:"comment,omitempty"`
 }
 
 // RuleProviderSpec 描述 Clash Premium/Mihomo 的 rule-provider。
@@ -100,6 +103,7 @@ type RuleProviderSpec struct {
 	URL      string `json:"url,omitempty" yaml:"url,omitempty"`
 	Path     string `json:"path,omitempty" yaml:"path,omitempty"`
 	Interval int    `json:"interval,omitempty" yaml:"interval,omitempty"`
+	Comment  string `json:"comment,omitempty" yaml:"comment,omitempty"`
 }
 
 // RuleSpec 描述用户自定义规则。
@@ -193,6 +197,7 @@ func (p FormatPolicy) IsZero() bool {
 		p.RegionGroups.Interval == 0 &&
 		p.RegionGroups.Tolerance == 0 &&
 		p.RegionGroups.Timeout == 0 &&
+		p.RegionGroups.Comment == "" &&
 		len(p.DisabledExtraProxies) == 0 &&
 		len(p.EnabledExtraProxies) == 0 &&
 		len(p.ExtraProxyOverrides) == 0 &&
@@ -373,6 +378,9 @@ func ResolvePolicy(format string, policy FormatPolicy) (*ResolvedPolicy, error) 
 	}
 	if policy.RegionGroups.Timeout > 0 {
 		resolved.RegionGroups.Timeout = policy.RegionGroups.Timeout
+	}
+	if strings.TrimSpace(policy.RegionGroups.Comment) != "" {
+		resolved.RegionGroups.Comment = strings.TrimSpace(policy.RegionGroups.Comment)
 	}
 
 	resolved.ExtraProxies = resolveExtraProxies(manifest, policy)
@@ -563,6 +571,9 @@ func mergeExtraProxy(base, ov ExtraProxySpec) ExtraProxySpec {
 	if ov.RawLine != "" {
 		base.RawLine = ov.RawLine
 	}
+	if strings.TrimSpace(ov.Comment) != "" {
+		base.Comment = strings.TrimSpace(ov.Comment)
+	}
 	return base
 }
 
@@ -693,6 +704,9 @@ func mergeProxyGroup(base, ov ProxyGroupSpec) ProxyGroupSpec {
 	if ov.Icon != "" {
 		base.Icon = ov.Icon
 	}
+	if strings.TrimSpace(ov.Comment) != "" {
+		base.Comment = strings.TrimSpace(ov.Comment)
+	}
 	return base
 }
 
@@ -735,6 +749,9 @@ func resolveRuleProviders(manifest BuiltinManifest, policy FormatPolicy, baseURL
 			}
 			if ov.Interval > 0 {
 				spec.Interval = ov.Interval
+			}
+			if strings.TrimSpace(ov.Comment) != "" {
+				spec.Comment = strings.TrimSpace(ov.Comment)
 			}
 		}
 		result = append(result, spec)

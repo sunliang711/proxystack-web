@@ -76,28 +76,26 @@ test('extractRuleTarget 正确处理带括号的复合规则与尾随标志', ()
   assert.equal(helpers.extractRuleTarget('AND,((DOMAIN,a.com),(DOMAIN,b.com)),ProxyList'), 'ProxyList')
 })
 
-test('管理端行注释的增删改名、签名对比与清理行为正确', () => {
-  const notes = helpers.emptyFormatNotes()
-  const baseSig = helpers.notesSignature(notes)
+test('统一注释字段在 resolveExtraProxies/Groups/Providers/Rules 与 region_groups 中正确合并', () => {
+  const policy = helpers.emptyFormatPolicy()
+  policy.region_groups = { comment: '地区自动测速' }
+  policy.extra_proxy_overrides = [{ id: 'ts', name: 'ts', type: 'tailscale', comment: 'Tailscale 说明' }]
+  policy.group_overrides = [{ name: 'ProxyList', type: 'select', proxies: ['AutoGroup'], comment: '主力代理组' }]
+  policy.rule_provider_overrides = [{ name: 'ClaudeRules', comment: 'Claude 规则集' }]
+  policy.rule_overrides = [{ id: 'ruleset_claude', comment: 'Claude 规则' }]
 
-  helpers.setNote(notes, 'groups', 'ProxyList', '  主力代理组  ')
-  assert.equal(helpers.getNote(notes, 'groups', 'ProxyList'), '主力代理组')
-  assert.notEqual(helpers.notesSignature(notes), baseSig)
+  assert.equal(helpers.isPolicyEmpty(policy), false)
 
-  helpers.renameNote(notes, 'groups', 'ProxyList', 'MainProxy', '已改名')
-  assert.equal(helpers.getNote(notes, 'groups', 'ProxyList'), '')
-  assert.equal(helpers.getNote(notes, 'groups', 'MainProxy'), '已改名')
+  const extras = helpers.resolveExtraProxies(sampleManifest, policy)
+  assert.equal(extras[0].spec.comment, 'Tailscale 说明')
 
-  helpers.setNote(notes, 'rules', 'custom_1', '规则说明')
-  helpers.setNote(notes, 'rules', 'lan_10_1_1', '内置规则说明')
-  helpers.pruneCustomNotes(notes, {
-    custom_groups: [{ name: 'MainProxy', type: 'select', proxies: ['DIRECT'] }],
-    custom_rules: [{ id: 'custom_1', rule: 'DOMAIN,a.com,DIRECT' }],
-  })
-  assert.equal(helpers.getNote(notes, 'groups', 'MainProxy'), '')
-  assert.equal(helpers.getNote(notes, 'rules', 'custom_1'), '')
-  assert.equal(helpers.getNote(notes, 'rules', 'lan_10_1_1'), '内置规则说明')
+  const groups = helpers.resolveProxyGroups(sampleManifest, policy)
+  assert.equal(groups.find((g) => g.key === 'ProxyList').spec.comment, '主力代理组')
+  assert.equal(groups.find((g) => g.key === '@region_groups').spec.comment, '地区自动测速')
 
-  helpers.deleteNote(notes, 'rules', 'lan_10_1_1')
-  assert.equal(helpers.notesSignature(notes), baseSig)
+  const providers = helpers.resolveRuleProviders(sampleManifest, policy)
+  assert.equal(providers[0].spec.comment, 'Claude 规则集')
+
+  const rules = helpers.resolveRules(sampleManifest, policy)
+  assert.equal(rules.find((r) => r.id === 'ruleset_claude').comment, 'Claude 规则')
 })

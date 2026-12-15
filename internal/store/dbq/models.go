@@ -351,7 +351,6 @@ type SubTemplate struct {
 	Format  string `json:"format"`
 	Content string `json:"content"`
 	Policy  string `json:"policy"`
-	Notes   string `json:"notes"`
 }
 
 type Task struct {

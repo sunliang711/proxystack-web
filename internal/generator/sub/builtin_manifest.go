@@ -506,14 +506,28 @@ func parseSurgeManifest() (BuiltinManifest, error) {
 func parseSurgeBuiltinExtraProxies(proxySection string) []BuiltinExtraProxy {
 	lines := strings.Split(proxySection, "\n")
 	type sectionData struct {
-		kind  string
-		lines []string
+		kind    string
+		comment string
+		lines   []string
 	}
 	sections := map[string]*sectionData{}
 	var currentSection string
+	var pendingComment string
 	for _, rawLine := range lines {
 		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "{%") {
+		if line == "" || strings.HasPrefix(line, "{%") {
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			currentSection = ""
+			text := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(line, "#"), ">"))
+			if text != "" {
+				if pendingComment != "" {
+					pendingComment += "\n" + text
+				} else {
+					pendingComment = text
+				}
+			}
 			continue
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
@@ -521,40 +535,58 @@ func parseSurgeBuiltinExtraProxies(proxySection string) []BuiltinExtraProxy {
 			kind, name, ok := strings.Cut(header, " ")
 			if ok && (kind == "WireGuard" || kind == "Tailscale") {
 				currentSection = name
-				sections[name] = &sectionData{kind: strings.ToLower(kind)}
+				sections[name] = &sectionData{kind: strings.ToLower(kind), comment: pendingComment}
 			} else {
 				currentSection = ""
 			}
+			pendingComment = ""
 			continue
 		}
+		pendingComment = ""
 		if currentSection != "" {
 			sections[currentSection].lines = append(sections[currentSection].lines, line)
 		}
 	}
 
 	out := make([]BuiltinExtraProxy, 0)
+	pendingComment = ""
 	for _, rawLine := range lines {
 		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "{%") {
+		if line == "" || strings.HasPrefix(line, "{%") {
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			text := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(line, "#"), ">"))
+			if text != "" {
+				if pendingComment != "" {
+					pendingComment += "\n" + text
+				} else {
+					pendingComment = text
+				}
+			}
 			continue
 		}
 		if strings.HasPrefix(line, "[") && line != "[Proxy]" {
 			break
 		}
 		if line == "[Proxy]" {
+			pendingComment = ""
 			continue
 		}
 		name, rhs, ok := strings.Cut(line, "=")
 		if !ok {
+			pendingComment = ""
 			continue
 		}
 		name = strings.TrimSpace(name)
 		parts := splitRuleParts(rhs)
 		if len(parts) == 0 {
+			pendingComment = ""
 			continue
 		}
 		proxyType := strings.TrimSpace(parts[0])
 		if proxyType != "wireguard" && proxyType != "tailscale" {
+			pendingComment = ""
 			continue
 		}
 		var secName string
@@ -565,9 +597,14 @@ func parseSurgeBuiltinExtraProxies(proxySection string) []BuiltinExtraProxy {
 			}
 		}
 		var secLines []string
+		comment := pendingComment
 		if sec, ok := sections[secName]; ok {
 			secLines = append([]string(nil), sec.lines...)
+			if comment == "" {
+				comment = sec.comment
+			}
 		}
+		pendingComment = ""
 		out = append(out, BuiltinExtraProxy{
 			DefaultEnabled: true,
 			ExtraProxySpec: ExtraProxySpec{
@@ -576,6 +613,7 @@ func parseSurgeBuiltinExtraProxies(proxySection string) []BuiltinExtraProxy {
 				Type:         proxyType,
 				SectionName:  secName,
 				SectionLines: secLines,
+				Comment:      comment,
 			},
 		})
 	}

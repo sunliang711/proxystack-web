@@ -6,11 +6,11 @@ import {
 } from 'naive-ui'
 import { rowNoteTip } from '../../util/table'
 import {
-  deleteNote, getNote, moveArrayItem, resolveExtraProxies, resolveProxyGroups, resolveRules, setNote, toggleRule,
-  type BuiltinManifest, type FormatNotes, type FormatPolicy, type RuleRow,
+  moveArrayItem, resolveExtraProxies, resolveProxyGroups, resolveRules, toggleRule,
+  type BuiltinManifest, type FormatPolicy, type RuleRow,
 } from './policyHelpers'
 
-const props = defineProps<{ manifest: BuiltinManifest; policy: FormatPolicy; notes: FormatNotes }>()
+const props = defineProps<{ manifest: BuiltinManifest; policy: FormatPolicy }>()
 
 const search = ref('')
 const editing = ref<{
@@ -18,19 +18,15 @@ const editing = ref<{
   wasBuiltinUnmodified: boolean
   initialRule: string
   initialTarget: string
+  initialComment: string
   isPack: boolean
   id: string
   rule: string
   target: string
   placement: string
   comment: string
-  note: string
   sampleRules: string[]
 } | null>(null)
-
-function ruleNote(row: RuleRow): string {
-  return getNote(props.notes, 'rules', row.id) || row.comment
-}
 
 const rows = computed(() => resolveRules(props.manifest, props.policy))
 const filteredRows = computed(() => {
@@ -40,7 +36,7 @@ const filteredRows = computed(() => {
     row.label.toLowerCase().includes(q) ||
     row.rule.toLowerCase().includes(q) ||
     row.target.toLowerCase().includes(q) ||
-    ruleNote(row).toLowerCase().includes(q),
+    row.comment.toLowerCase().includes(q),
   )
 })
 
@@ -82,7 +78,7 @@ const columns = computed<DataTableColumns<RuleRow>>(() => [
           ),
         ),
         row.origin === 'modified' ? h(NTag, { size: 'tiny', bordered: false, type: 'warning', style: 'flex-shrink: 0' }, () => '已改') : null,
-        rowNoteTip(ruleNote(row)),
+        rowNoteTip(row.comment),
       ]),
   },
   {
@@ -126,13 +122,13 @@ function openCreate(placement: 'prepend' | 'append') {
     wasBuiltinUnmodified: false,
     initialRule: '',
     initialTarget: '',
+    initialComment: '',
     isPack: false,
     id: '',
     rule: '',
     target: '',
     placement,
     comment: '',
-    note: '',
     sampleRules: [],
   }
 }
@@ -143,13 +139,13 @@ function openEdit(row: RuleRow) {
     wasBuiltinUnmodified: row.origin === 'builtin',
     initialRule: row.rule,
     initialTarget: row.target,
+    initialComment: row.comment,
     isPack: row.isPack,
     id: row.id,
     rule: row.rule,
     target: row.target,
     placement: row.placement || 'prepend',
     comment: row.comment,
-    note: getNote(props.notes, 'rules', row.id),
     sampleRules: row.sampleRules,
   }
 }
@@ -160,31 +156,31 @@ function saveRule() {
   if (draft.mode === 'builtin') {
     const nextRule = draft.isPack ? '' : draft.rule.trim()
     const nextTarget = draft.target.trim()
-    const ruleChanged = !draft.wasBuiltinUnmodified ||
+    const nextComment = draft.comment.trim()
+    const changed = !draft.wasBuiltinUnmodified ||
       (!draft.isPack && nextRule !== draft.initialRule) ||
-      nextTarget !== draft.initialTarget
-    if (ruleChanged) {
+      nextTarget !== draft.initialTarget ||
+      nextComment !== draft.initialComment
+    if (changed) {
       const overrides = (props.policy.rule_overrides ?? []).filter((item) => item.id !== draft.id)
       overrides.push({
         id: draft.id,
         rule: nextRule,
         target: nextTarget,
-        comment: draft.comment,
+        comment: nextComment,
       })
       props.policy.rule_overrides = overrides
     }
-    setNote(props.notes, 'rules', draft.id, draft.note)
   } else {
     const ruleText = draft.rule.trim()
     if (!ruleText) return
     const list = [...(props.policy.custom_rules ?? [])]
     const id = draft.id || `custom_${Date.now().toString(36)}`
     const idx = list.findIndex((item) => item.id === id)
-    const spec = { id, rule: ruleText, placement: draft.placement, comment: draft.comment }
+    const spec = { id, rule: ruleText, placement: draft.placement, comment: draft.comment.trim() }
     if (idx >= 0) list[idx] = spec
     else list.push(spec)
     props.policy.custom_rules = list
-    setNote(props.notes, 'rules', id, draft.note)
   }
   editing.value = null
 }
@@ -196,7 +192,6 @@ function resetRule(id: string) {
 function deleteCustomRule(id: string) {
   props.policy.custom_rules = (props.policy.custom_rules ?? []).filter((item) => item.id !== id)
   props.policy.rule_order = (props.policy.rule_order ?? []).filter((item) => item !== id)
-  deleteNote(props.notes, 'rules', id)
 }
 </script>
 
@@ -234,8 +229,8 @@ function deleteCustomRule(id: string) {
                 <div v-for="line in editing.sampleRules" :key="line"><code>{{ line }}</code></div>
               </div>
             </NFormItem>
-            <NFormItem label="注释" feedback="仅在管理端悬停查看，不会写入订阅配置文件">
-              <NInput v-model:value="editing!.note" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="可选说明" />
+            <NFormItem label="注释" feedback="在列表悬停查看，并作为注释输出到订阅配置中">
+              <NInput v-model:value="editing!.comment" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="可选说明" />
             </NFormItem>
           </template>
           <template v-else>
@@ -251,8 +246,8 @@ function deleteCustomRule(id: string) {
                 <NRadioButton value="append">后置（兜底前）</NRadioButton>
               </NRadioGroup>
             </NFormItem>
-            <NFormItem label="注释" feedback="仅在管理端悬停查看，不会写入订阅配置文件">
-              <NInput v-model:value="editing!.note" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="可选说明" />
+            <NFormItem label="注释" feedback="在列表悬停查看，并作为注释输出到订阅配置中">
+              <NInput v-model:value="editing!.comment" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="可选说明" />
             </NFormItem>
           </template>
         </NForm>

@@ -372,19 +372,6 @@ func loadSubscription(ctx context.Context, q *dbq.Queries, doc *configdoc.Docume
 				doc.Templates.Policy.SetForFormat(row.Format, fp)
 			}
 		}
-		if row.Notes != "" {
-			var fn configdoc.FormatNotes
-			if err := json.Unmarshal([]byte(row.Notes), &fn); err != nil {
-				return fmt.Errorf("sub template notes %s is corrupt: %w", row.Format, err)
-			}
-			fn.Normalize(false)
-			if !fn.IsZero() {
-				if doc.Templates.Notes == nil {
-					doc.Templates.Notes = &configdoc.TemplateNotes{}
-				}
-				doc.Templates.Notes.SetForFormat(row.Format, fn)
-			}
-		}
 	}
 	return nil
 }
@@ -429,13 +416,10 @@ func saveSubscription(ctx context.Context, q *dbq.Queries, doc *configdoc.Docume
 	}
 	if doc.Templates != nil {
 		policies := doc.Templates.PolicyOrZero()
-		notes := doc.Templates.NotesOrZero()
 		for format, content := range map[string]string{"clash": doc.Templates.Clash, "premium": doc.Templates.Premium, "surge": doc.Templates.Surge} {
 			fp := policies.ForFormat(format)
-			fn := notes.ForFormat(format)
-			fn.Normalize(false)
 			var err error
-			if content == "" && fp.IsZero() && fn.IsZero() {
+			if content == "" && fp.IsZero() {
 				err = q.DeleteSubTemplate(ctx, format)
 			} else {
 				policyJSON := ""
@@ -446,15 +430,7 @@ func saveSubscription(ctx context.Context, q *dbq.Queries, doc *configdoc.Docume
 					}
 					policyJSON = string(data)
 				}
-				notesJSON := ""
-				if !fn.IsZero() {
-					data, marshalErr := json.Marshal(fn)
-					if marshalErr != nil {
-						return marshalErr
-					}
-					notesJSON = string(data)
-				}
-				err = q.PutSubTemplate(ctx, dbq.PutSubTemplateParams{Format: format, Content: content, Policy: policyJSON, Notes: notesJSON})
+				err = q.PutSubTemplate(ctx, dbq.PutSubTemplateParams{Format: format, Content: content, Policy: policyJSON})
 			}
 			if err != nil {
 				return err

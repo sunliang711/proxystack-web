@@ -13,9 +13,8 @@ import PolicyGroupsPanel from './templates/PolicyGroupsPanel.vue'
 import PolicyProvidersPanel from './templates/PolicyProvidersPanel.vue'
 import PolicyRulesPanel from './templates/PolicyRulesPanel.vue'
 import {
-  cloneFormatNotes, clonePolicy, countPolicyEdits, emptyFormatNotes, emptyFormatPolicy,
-  isPolicyEmpty, notesSignature, policySignature, pruneCustomNotes,
-  type Format, type FormatNotes, type FormatPolicy,
+  clonePolicy, countPolicyEdits, emptyFormatPolicy, isPolicyEmpty, policySignature,
+  type Format, type FormatPolicy,
 } from './templates/policyHelpers'
 
 const message = useMessage()
@@ -32,7 +31,6 @@ interface DraftsState {
   premium: string
   surge: string
   policy: Record<Format, FormatPolicy>
-  notes: Record<Format, FormatNotes>
 }
 
 const view = ref<Schemas['TemplatesView'] | null>(null)
@@ -41,7 +39,6 @@ const drafts = ref<DraftsState>({
   premium: '',
   surge: '',
   policy: { clash: emptyFormatPolicy(), premium: emptyFormatPolicy(), surge: emptyFormatPolicy() },
-  notes: { clash: emptyFormatNotes(), premium: emptyFormatNotes(), surge: emptyFormatNotes() },
 })
 const users = ref<Schemas['User'][]>([])
 const userId = ref<number | null>(null)
@@ -61,11 +58,6 @@ function syncDraftsFromView(data: Schemas['TemplatesView']) {
       premium: clonePolicy(data.current.policy?.premium),
       surge: clonePolicy(data.current.policy?.surge),
     },
-    notes: {
-      clash: cloneFormatNotes(data.current.notes?.clash),
-      premium: cloneFormatNotes(data.current.notes?.premium),
-      surge: cloneFormatNotes(data.current.notes?.surge),
-    },
   }
 }
 
@@ -83,14 +75,12 @@ const policyCustomized = (item: Format) => !isPolicyEmpty(drafts.value.policy[it
 const changed = (item: Format) => {
   if (!view.value) return false
   if (drafts.value[item] !== view.value.current[item]) return true
-  if (policySignature(drafts.value.policy[item]) !== policySignature(view.value.current.policy?.[item])) return true
-  return notesSignature(drafts.value.notes[item]) !== notesSignature(view.value.current.notes?.[item])
+  return policySignature(drafts.value.policy[item]) !== policySignature(view.value.current.policy?.[item])
 }
 const dirtyFormats = computed(() => formats.filter((item) => changed(item.value)))
 const dirty = computed(() => dirtyFormats.value.length > 0)
 const currentManifest = computed(() => view.value?.manifests?.[format.value] ?? null)
 const currentPolicy = computed(() => drafts.value.policy[format.value])
-const currentNotes = computed(() => drafts.value.notes[format.value])
 const userOptions = computed(() => users.value.map((user) => ({ label: user.remark ? `${user.name}（${user.remark}）` : user.name, value: user.id! })))
 const editorLanguage = computed(() => (format.value === 'surge' ? 'text' : 'yaml'))
 const lineCount = (text: string) => (text ? text.split('\n').length : 0)
@@ -166,13 +156,10 @@ function discard() {
   const fmt = format.value
   drafts.value[fmt] = view.value.current[fmt]
   drafts.value.policy[fmt] = clonePolicy(view.value.current.policy?.[fmt])
-  drafts.value.notes[fmt] = cloneFormatNotes(view.value.current.notes?.[fmt])
 }
 
 function resetFinePolicy() {
-  const fmt = format.value
-  pruneCustomNotes(drafts.value.notes[fmt], drafts.value.policy[fmt])
-  drafts.value.policy[fmt] = emptyFormatPolicy()
+  drafts.value.policy[format.value] = emptyFormatPolicy()
 }
 
 /** Cmd/Ctrl+S 保存全部修改。 */
@@ -308,16 +295,16 @@ async function copyVariable(name: string) {
           <template v-else-if="currentManifest">
             <NTabs v-model:value="sectionTab" type="segment" size="small" class="accent-segment">
               <NTabPane name="groups" tab="Proxy Groups（代理组）">
-                <PolicyGroupsPanel :manifest="currentManifest" :policy="currentPolicy" :notes="currentNotes" />
+                <PolicyGroupsPanel :manifest="currentManifest" :policy="currentPolicy" />
               </NTabPane>
               <NTabPane name="rules" tab="Rules（分流规则）">
-                <PolicyRulesPanel :manifest="currentManifest" :policy="currentPolicy" :notes="currentNotes" />
+                <PolicyRulesPanel :manifest="currentManifest" :policy="currentPolicy" />
               </NTabPane>
               <NTabPane v-if="currentManifest.supports_rule_providers" name="providers" tab="Rule Providers（规则集）">
-                <PolicyProvidersPanel :manifest="currentManifest" :policy="currentPolicy" :notes="currentNotes" />
+                <PolicyProvidersPanel :manifest="currentManifest" :policy="currentPolicy" />
               </NTabPane>
               <NTabPane name="base" :tab="currentManifest.supports_extra_proxies ? '静态代理与基础' : '基础配置'">
-                <PolicyBasePanel :manifest="currentManifest" :policy="currentPolicy" :notes="currentNotes" />
+                <PolicyBasePanel :manifest="currentManifest" :policy="currentPolicy" />
               </NTabPane>
             </NTabs>
           </template>

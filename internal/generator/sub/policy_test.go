@@ -183,3 +183,64 @@ func TestPolicyValidationCatchesBrokenReferencesAndCycles(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "cycle")
 }
+
+func TestUnifiedCommentsParseAndRenderIntoSubscriptions(t *testing.T) {
+	// 1. 内置 Surge 清单同时解析出静态代理与规则的静态注释。
+	surgeManifest, err := subgen.GetBuiltinManifest(subgen.FormatSurge)
+	require.NoError(t, err)
+	require.Equal(t, "wireguard 占位符，在module中覆盖", surgeManifest.ExtraProxies[0].Comment)
+	require.Equal(t, "wireguard 占位符，在module中覆盖", surgeManifest.ExtraProxies[1].Comment)
+	require.Equal(t, "tailscale 占位符，在module中覆盖", surgeManifest.ExtraProxies[2].Comment)
+
+	index := buildManualIndex(t)
+
+	// 2. Surge：代理、代理组（含 @region_groups）与规则统一使用 `# > 注释`（多行逐行加前缀）。
+	surgeOut, err := subgen.RenderWithPolicy(subgen.FormatSurge, index, "alice", "", subgen.FormatPolicy{
+		RegionGroups: subgen.RegionGroupsConfig{Comment: "按节点地区自动测速"},
+		ExtraProxyOverrides: []subgen.ExtraProxySpec{
+			{ID: "ts", Comment: "回家与办公室 Tailscale\n第二行说明"},
+		},
+		GroupOverrides: []subgen.ProxyGroupSpec{
+			{Name: "ProxyList", Comment: "主力代理组"},
+		},
+		CustomRules: []subgen.RuleSpec{
+			{ID: "c1", Rule: "DOMAIN,corp.internal,DIRECT", Placement: "prepend", Comment: "内网域名直连\n走本地DNS"},
+		},
+	}, subgen.SurgeManaged{})
+	require.NoError(t, err)
+	require.Contains(t, surgeOut, "# > 回家与办公室 Tailscale\n# > 第二行说明\nts = tailscale, section-name=Tailscale")
+	require.Contains(t, surgeOut, "# > 主力代理组\nProxyList = select,")
+	require.Contains(t, surgeOut, "# > 按节点地区自动测速\n🌐 其他地区 = url-test,")
+	require.Contains(t, surgeOut, "# > 内网域名直连\n# > 走本地DNS\nDOMAIN,corp.internal,DIRECT")
+
+	// 3. Premium Clash：四类注释统一渲染进 YAML 对应段落，不产生 `comment:` 属性键且 YAML 合法。
+	premiumOut, err := subgen.RenderWithPolicy(subgen.FormatPremium, index, "alice", "", subgen.FormatPolicy{
+		EnabledExtraProxies: []string{"ts"},
+		ExtraProxyOverrides: []subgen.ExtraProxySpec{
+			{ID: "ts", Comment: "Clash Tailscale 出站"},
+		},
+		RegionGroups: subgen.RegionGroupsConfig{Comment: "地区测速组"},
+		GroupOverrides: []subgen.ProxyGroupSpec{
+			{Name: "ProxyList", Comment: "默认主选择组\n可手动切换节点"},
+		},
+		RuleProviderOverrides: []subgen.RuleProviderSpec{
+			{Name: "ClaudeRules", Comment: "Claude 规则集"},
+		},
+		RuleOverrides: []subgen.RuleOverride{
+			{ID: "ruleset_clauderules", Comment: "Claude 分流规则"},
+		},
+		CustomRules: []subgen.RuleSpec{
+			{ID: "c1", Rule: "DOMAIN,example.org,DIRECT", Placement: "prepend", Comment: "自定义直连"},
+		},
+	}, subgen.SurgeManaged{})
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(premiumOut), &doc))
+	require.NotContains(t, premiumOut, "comment:")
+	require.Contains(t, premiumOut, "  # Clash Tailscale 出站\n  - name: ts")
+	require.Contains(t, premiumOut, "  # 默认主选择组\n  # 可手动切换节点\n  - name: ProxyList")
+	require.Contains(t, premiumOut, "  # 地区测速组\n  - name: \"\\U0001F310 其他地区\"")
+	require.Contains(t, premiumOut, "  # Claude 规则集\n  ClaudeRules:")
+	require.Contains(t, premiumOut, "  # 自定义直连\n  - DOMAIN,example.org,DIRECT")
+	require.Contains(t, premiumOut, "  # Claude 分流规则\n  - RULE-SET,ClaudeRules,Claude")
+}

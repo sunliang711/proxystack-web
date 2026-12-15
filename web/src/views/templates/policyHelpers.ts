@@ -2,8 +2,6 @@ import type { Schemas } from '../../api/client'
 
 export type Format = 'clash' | 'premium' | 'surge'
 export type FormatPolicy = Schemas['FormatPolicy']
-export type FormatNotes = Schemas['FormatNotes']
-export type NoteSection = 'groups' | 'rules' | 'rule_providers' | 'extra_proxies'
 export type BuiltinManifest = Schemas['BuiltinManifest']
 export type ExtraProxySpec = Schemas['ExtraProxySpec']
 export type ProxyGroupSpec = Schemas['ProxyGroupSpec']
@@ -104,6 +102,7 @@ export function isPolicyEmpty(policy?: FormatPolicy | null): boolean {
     rg.interval ||
     rg.tolerance ||
     rg.timeout ||
+    rg.comment ||
     policy.disabled_extra_proxies?.length ||
     policy.enabled_extra_proxies?.length ||
     policy.extra_proxy_overrides?.length ||
@@ -137,7 +136,7 @@ export function countPolicyEdits(policy?: FormatPolicy | null): number {
     (policy.test_url ? 1 : 0) +
     (policy.rule_set_base_url ? 1 : 0) +
     (policy.final_target ? 1 : 0) +
-    (rg.enabled !== undefined || rg.url || rg.interval || rg.tolerance || rg.timeout ? 1 : 0) +
+    (rg.enabled !== undefined || rg.url || rg.interval || rg.tolerance || rg.timeout || rg.comment ? 1 : 0) +
     (policy.disabled_extra_proxies?.length ?? 0) +
     (policy.enabled_extra_proxies?.length ?? 0) +
     (policy.extra_proxy_overrides?.length ?? 0) +
@@ -184,6 +183,7 @@ export function resolveExtraProxies(manifest: BuiltinManifest, policy: FormatPol
           section_lines: ov.section_lines?.length ? [...ov.section_lines] : [...(item.section_lines ?? [])],
           options: { ...(item.options ?? {}), ...(ov.options ?? {}) },
           raw_line: ov.raw_line ?? item.raw_line,
+          comment: ov.comment || item.comment || '',
         }
       : {
           id: item.id,
@@ -193,6 +193,7 @@ export function resolveExtraProxies(manifest: BuiltinManifest, policy: FormatPol
           section_lines: [...(item.section_lines ?? [])],
           options: { ...(item.options ?? {}) },
           raw_line: item.raw_line,
+          comment: item.comment ?? '',
         }
     rows.push({
       id: item.id,
@@ -243,8 +244,9 @@ export function resolveProxyGroups(manifest: BuiltinManifest, policy: FormatPoli
           timeout: ov.timeout ?? item.timeout,
           strategy: ov.strategy ?? item.strategy,
           icon: ov.icon ?? item.icon,
+          comment: ov.comment || item.comment || '',
         }
-      : { ...item, proxies: [...item.proxies] }
+      : { ...item, proxies: [...item.proxies], comment: item.comment ?? '' }
     byKey.set(item.name, {
       key: item.name,
       isRegionSlot: false,
@@ -271,7 +273,12 @@ export function resolveProxyGroups(manifest: BuiltinManifest, policy: FormatPoli
     byKey.set(TOKEN_REGION_GROUPS, {
       key: TOKEN_REGION_GROUPS,
       isRegionSlot: true,
-      spec: { name: TOKEN_REGION_GROUPS, type: 'url-test', proxies: [] },
+      spec: {
+        name: TOKEN_REGION_GROUPS,
+        type: 'url-test',
+        proxies: [],
+        comment: policy.region_groups?.comment || manifest.default_region_groups.comment || '',
+      },
       origin: 'slot',
       enabled: regionEnabled,
       defaultEnabled: manifest.default_region_groups.enabled ?? false,
@@ -329,8 +336,9 @@ export function resolveRuleProviders(manifest: BuiltinManifest, policy: FormatPo
           url: ov.url || defaultURL,
           path: ov.path || item.path,
           interval: ov.interval || item.interval,
+          comment: ov.comment || item.comment || '',
         }
-      : { ...item, url: defaultURL }
+      : { ...item, url: defaultURL, comment: item.comment ?? '' }
     return {
       name: item.name,
       spec,
@@ -375,7 +383,7 @@ export function resolveRules(manifest: BuiltinManifest, policy: FormatPolicy): R
     }
     if (ov?.rule) rule = ov.rule
     const target = ov?.target || item.target || extractRuleTarget(rule)
-    const comment = ov?.comment ?? item.comment ?? ''
+    const comment = ov?.comment || item.comment || ''
 
     byID.set(item.id, {
       id: item.id,
@@ -462,66 +470,4 @@ export function moveArrayItem(list: string[], index: number, delta: number): str
   const [item] = next.splice(index, 1)
   next.splice(target, 0, item!)
   return next
-}
-
-export function emptyFormatNotes(): FormatNotes {
-  return { groups: {}, rules: {}, rule_providers: {}, extra_proxies: {} }
-}
-
-function cleanNoteRecord(input?: Record<string, string>): Record<string, string> {
-  const entries = Object.entries(input ?? {})
-    .map(([k, v]) => [k.trim(), v.trim()] as const)
-    .filter(([k, v]) => k !== '' && v !== '')
-    .sort(([a], [b]) => a.localeCompare(b))
-  return Object.fromEntries(entries)
-}
-
-export function cloneFormatNotes(notes?: FormatNotes | null): FormatNotes {
-  return {
-    groups: { ...(notes?.groups ?? {}) },
-    rules: { ...(notes?.rules ?? {}) },
-    rule_providers: { ...(notes?.rule_providers ?? {}) },
-    extra_proxies: { ...(notes?.extra_proxies ?? {}) },
-  }
-}
-
-export function notesSignature(notes?: FormatNotes | null): string {
-  return JSON.stringify({
-    groups: cleanNoteRecord(notes?.groups),
-    rules: cleanNoteRecord(notes?.rules),
-    rule_providers: cleanNoteRecord(notes?.rule_providers),
-    extra_proxies: cleanNoteRecord(notes?.extra_proxies),
-  })
-}
-
-export function getNote(notes: FormatNotes | undefined, section: NoteSection, key: string): string {
-  return notes?.[section]?.[key] ?? ''
-}
-
-export function setNote(notes: FormatNotes, section: NoteSection, key: string, value: string) {
-  const map = (notes[section] ??= {})
-  const trimmedKey = key.trim()
-  const trimmedVal = value.trim()
-  if (!trimmedKey || !trimmedVal) {
-    delete map[key]
-    if (trimmedKey) delete map[trimmedKey]
-    return
-  }
-  map[trimmedKey] = trimmedVal
-}
-
-export function deleteNote(notes: FormatNotes, section: NoteSection, key: string) {
-  if (notes[section]) delete notes[section]![key]
-}
-
-export function renameNote(notes: FormatNotes, section: NoteSection, oldKey: string, newKey: string, value: string) {
-  if (oldKey && oldKey !== newKey) deleteNote(notes, section, oldKey)
-  setNote(notes, section, newKey, value)
-}
-
-export function pruneCustomNotes(notes: FormatNotes, policy: FormatPolicy) {
-  for (const item of policy.custom_groups ?? []) deleteNote(notes, 'groups', item.name)
-  for (const item of policy.custom_rules ?? []) deleteNote(notes, 'rules', item.id)
-  for (const item of policy.custom_rule_providers ?? []) deleteNote(notes, 'rule_providers', item.name)
-  for (const item of policy.custom_extra_proxies ?? []) deleteNote(notes, 'extra_proxies', item.id)
 }

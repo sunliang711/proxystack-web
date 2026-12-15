@@ -6,11 +6,11 @@ import {
 } from 'naive-ui'
 import { rowNoteTip } from '../../util/table'
 import {
-  DEFAULT_RULESET_BASE_URL, deleteNote, getNote, renameNote, resolveRuleProviders, setNote,
-  type BuiltinManifest, type FormatNotes, type FormatPolicy, type RuleProviderRow, type RuleProviderSpec,
+  DEFAULT_RULESET_BASE_URL, resolveRuleProviders,
+  type BuiltinManifest, type FormatPolicy, type RuleProviderRow, type RuleProviderSpec,
 } from './policyHelpers'
 
-const props = defineProps<{ manifest: BuiltinManifest; policy: FormatPolicy; notes: FormatNotes }>()
+const props = defineProps<{ manifest: BuiltinManifest; policy: FormatPolicy }>()
 
 const search = ref('')
 const editing = ref<{
@@ -19,7 +19,6 @@ const editing = ref<{
   initialSpecJSON: string
   name: string
   draft: RuleProviderSpec
-  note: string
 } | null>(null)
 
 const rows = computed(() => resolveRuleProviders(props.manifest, props.policy))
@@ -29,7 +28,7 @@ const filteredRows = computed(() => {
   return rows.value.filter((row) =>
     row.name.toLowerCase().includes(q) ||
     (row.spec.url ?? '').toLowerCase().includes(q) ||
-    getNote(props.notes, 'rule_providers', row.name).toLowerCase().includes(q),
+    (row.spec.comment ?? '').toLowerCase().includes(q),
   )
 })
 
@@ -55,7 +54,7 @@ const columns = computed<DataTableColumns<RuleProviderRow>>(() => [
       h(NSpace, { size: 6, align: 'center', wrap: false }, () => [
         h(NText, { strong: row.enabled, depth: row.enabled ? undefined : 3 }, () => row.name),
         row.origin === 'modified' ? h(NTag, { size: 'tiny', bordered: false, type: 'warning' }, () => '已改') : null,
-        rowNoteTip(getNote(props.notes, 'rule_providers', row.name)),
+        rowNoteTip(row.spec.comment),
       ]),
   },
   {
@@ -102,27 +101,27 @@ function openCreate() {
     wasBuiltinUnmodified: false,
     initialSpecJSON: '',
     name: '',
-    draft: { name: '', behavior: 'classical', type: 'http', url: '', path: '', interval: 86400 },
-    note: '',
+    draft: { name: '', behavior: 'classical', type: 'http', url: '', path: '', interval: 86400, comment: '' },
   }
 }
 
 function openEdit(row: RuleProviderRow) {
   const draft: RuleProviderSpec = JSON.parse(JSON.stringify(row.spec))
+  draft.comment ??= ''
   editing.value = {
     mode: row.origin === 'custom' ? 'custom' : 'builtin',
     wasBuiltinUnmodified: row.origin === 'builtin',
     initialSpecJSON: JSON.stringify(draft),
     name: row.name,
     draft,
-    note: getNote(props.notes, 'rule_providers', row.name),
   }
 }
 
 function saveProvider() {
   if (!editing.value) return
-  const { mode, wasBuiltinUnmodified, initialSpecJSON, name, draft, note } = editing.value
+  const { mode, wasBuiltinUnmodified, initialSpecJSON, name, draft } = editing.value
   draft.name = draft.name.trim()
+  draft.comment = (draft.comment ?? '').trim()
   if (!draft.name) return
   if (mode === 'builtin') {
     if (!wasBuiltinUnmodified || JSON.stringify(draft) !== initialSpecJSON) {
@@ -130,14 +129,12 @@ function saveProvider() {
       overrides.push(draft)
       props.policy.rule_provider_overrides = overrides
     }
-    setNote(props.notes, 'rule_providers', name, note)
   } else {
     const list = [...(props.policy.custom_rule_providers ?? [])]
     const idx = list.findIndex((item) => item.name === name)
     if (idx >= 0) list[idx] = draft
     else list.push(draft)
     props.policy.custom_rule_providers = list
-    renameNote(props.notes, 'rule_providers', name, draft.name, note)
   }
   editing.value = null
 }
@@ -148,7 +145,6 @@ function resetProvider(name: string) {
 
 function deleteCustomProvider(name: string) {
   props.policy.custom_rule_providers = (props.policy.custom_rule_providers ?? []).filter((item) => item.name !== name)
-  deleteNote(props.notes, 'rule_providers', name)
 }
 </script>
 
@@ -198,8 +194,8 @@ function deleteCustomProvider(name: string) {
           <NFormItem label="interval">
             <NInputNumber v-model:value="editing!.draft.interval" :min="0" />
           </NFormItem>
-          <NFormItem label="注释" feedback="仅在管理端悬停查看，不会写入订阅配置文件">
-            <NInput v-model:value="editing!.note" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="可选说明" />
+          <NFormItem label="注释" feedback="在列表悬停查看，并作为注释输出到订阅配置中">
+            <NInput v-model:value="editing!.draft.comment" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="可选说明" />
           </NFormItem>
         </NForm>
         <template #footer>

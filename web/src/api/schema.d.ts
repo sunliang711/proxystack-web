@@ -2433,6 +2433,7 @@ export interface components {
             listed: "" | "global" | "user";
         };
         BuiltinExtraProxy: {
+            comment?: string;
             default_enabled: boolean;
             id: string;
             name: string;
@@ -2460,6 +2461,7 @@ export interface components {
             supports_rule_providers: boolean;
         };
         BuiltinProxyGroup: {
+            comment?: string;
             default_enabled: boolean;
             icon?: string;
             /** Format: int64 */
@@ -2817,6 +2819,7 @@ export interface components {
             snapshot?: string;
         };
         ExtraProxySpec: {
+            comment?: string;
             id: string;
             name: string;
             options?: {
@@ -2831,20 +2834,6 @@ export interface components {
             new?: string;
             old?: string;
             path: string;
-        };
-        FormatNotes: {
-            extra_proxies?: {
-                [key: string]: string;
-            };
-            groups?: {
-                [key: string]: string;
-            };
-            rule_providers?: {
-                [key: string]: string;
-            };
-            rules?: {
-                [key: string]: string;
-            };
         };
         FormatPolicy: {
             custom_extra_proxies?: components["schemas"]["ExtraProxySpec"][];
@@ -3424,6 +3413,7 @@ export interface components {
             type: string;
         };
         ProxyGroupSpec: {
+            comment?: string;
             icon?: string;
             /** Format: int64 */
             interval?: number;
@@ -3500,6 +3490,7 @@ export interface components {
             findings: string[];
         };
         RegionGroupsConfig: {
+            comment?: string;
             enabled?: boolean;
             /** Format: int64 */
             interval?: number;
@@ -3619,6 +3610,7 @@ export interface components {
         };
         RuleProviderSpec: {
             behavior?: string;
+            comment?: string;
             /** Format: int64 */
             interval?: number;
             name: string;
@@ -4011,11 +4003,6 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
-        TemplateNotes: {
-            clash?: components["schemas"]["FormatNotes"];
-            premium?: components["schemas"]["FormatNotes"];
-            surge?: components["schemas"]["FormatNotes"];
-        };
         TemplatePreviewInputBody: {
             /** @description 为空时使用精细化配置或内置模板 */
             content: string;
@@ -4028,7 +4015,6 @@ export interface components {
         };
         Templates: {
             clash: string;
-            notes?: components["schemas"]["TemplateNotes"];
             policy?: components["schemas"]["Customization"];
             premium: string;
             surge: string;

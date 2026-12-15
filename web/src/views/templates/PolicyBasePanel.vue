@@ -8,11 +8,11 @@ import YAML from 'yaml'
 import CodeEditor from '../../components/CodeEditor.vue'
 import { rowNoteTip } from '../../util/table'
 import {
-  DEFAULT_RULESET_BASE_URL, deleteNote, getNote, resolveExtraProxies, setNote, toggleExtraProxy, toggleProxyGroup, toggleRule,
-  type BuiltinManifest, type ExtraProxyRow, type ExtraProxySpec, type FormatNotes, type FormatPolicy,
+  DEFAULT_RULESET_BASE_URL, resolveExtraProxies, toggleExtraProxy, toggleProxyGroup, toggleRule,
+  type BuiltinManifest, type ExtraProxyRow, type ExtraProxySpec, type FormatPolicy,
 } from './policyHelpers'
 
-const props = defineProps<{ manifest: BuiltinManifest; policy: FormatPolicy; notes: FormatNotes }>()
+const props = defineProps<{ manifest: BuiltinManifest; policy: FormatPolicy }>()
 
 const editing = ref<{
   mode: 'builtin' | 'custom'
@@ -22,7 +22,6 @@ const editing = ref<{
   draft: ExtraProxySpec
   sectionText: string
   optionsYAML: string
-  note: string
   yamlError: string
 } | null>(null)
 
@@ -65,7 +64,7 @@ const columns = computed<DataTableColumns<ExtraProxyRow>>(() => [
       h(NSpace, { size: 6, align: 'center', wrap: false }, () => [
         h(NText, { strong: row.enabled, depth: row.enabled ? undefined : 3 }, () => row.spec.name),
         row.origin === 'modified' ? h(NTag, { size: 'tiny', bordered: false, type: 'warning' }, () => '已改') : null,
-        rowNoteTip(getNote(props.notes, 'extra_proxies', row.id)),
+        rowNoteTip(row.spec.comment),
       ]),
   },
   { title: '类型', key: 'type', width: 100, render: (row) => row.spec.type },
@@ -110,16 +109,16 @@ function openCreate() {
     wasBuiltinUnmodified: false,
     initialSpecJSON: '',
     id: '',
-    draft,
+    draft: { ...draft, comment: '' },
     sectionText: (draft.section_lines ?? []).join('\n'),
     optionsYAML: YAML.stringify(draft.options ?? {}),
-    note: '',
     yamlError: '',
   }
 }
 
 function openEdit(row: ExtraProxyRow) {
   const draft: ExtraProxySpec = JSON.parse(JSON.stringify(row.spec))
+  draft.comment ??= ''
   editing.value = {
     mode: row.origin === 'custom' ? 'custom' : 'builtin',
     wasBuiltinUnmodified: row.origin === 'builtin',
@@ -128,15 +127,15 @@ function openEdit(row: ExtraProxyRow) {
     draft,
     sectionText: (draft.section_lines ?? []).join('\n'),
     optionsYAML: YAML.stringify(draft.options ?? {}),
-    note: getNote(props.notes, 'extra_proxies', row.id),
     yamlError: '',
   }
 }
 
 function saveExtra() {
   if (!editing.value) return
-  const { mode, wasBuiltinUnmodified, initialSpecJSON, id, draft, sectionText, optionsYAML, note } = editing.value
+  const { mode, wasBuiltinUnmodified, initialSpecJSON, id, draft, sectionText, optionsYAML } = editing.value
   draft.name = draft.name.trim()
+  draft.comment = (draft.comment ?? '').trim()
   if (!draft.name) return
   if (props.manifest.format === 'surge') {
     draft.section_lines = sectionText.split('\n').map((line) => line.trim()).filter(Boolean)
@@ -161,7 +160,6 @@ function saveExtra() {
       overrides.push(draft)
       props.policy.extra_proxy_overrides = overrides
     }
-    setNote(props.notes, 'extra_proxies', id, note)
   } else {
     const customID = id || `extra_${Date.now().toString(36)}`
     draft.id = customID
@@ -170,7 +168,6 @@ function saveExtra() {
     if (idx >= 0) list[idx] = draft
     else list.push(draft)
     props.policy.custom_extra_proxies = list
-    setNote(props.notes, 'extra_proxies', customID, note)
   }
   editing.value = null
 }
@@ -181,7 +178,6 @@ function resetExtra(id: string) {
 
 function deleteCustomExtra(id: string) {
   props.policy.custom_extra_proxies = (props.policy.custom_extra_proxies ?? []).filter((item) => item.id !== id)
-  deleteNote(props.notes, 'extra_proxies', id)
 }
 </script>
 
@@ -278,8 +274,8 @@ function deleteCustomExtra(id: string) {
               <CodeEditor v-model:value="editing.optionsYAML" language="yaml" min-height="180px" />
             </NFormItem>
           </template>
-          <NFormItem label="注释" feedback="仅在管理端悬停查看，不会写入订阅配置文件">
-            <NInput v-model:value="editing!.note" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="可选说明" />
+          <NFormItem label="注释" feedback="在列表悬停查看，并作为注释输出到订阅配置中">
+            <NInput v-model:value="editing!.draft.comment" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="可选说明" />
           </NFormItem>
         </NForm>
         <template #footer>

@@ -706,6 +706,9 @@
       "BuiltinExtraProxy": {
         "additionalProperties": false,
         "properties": {
+          "comment": {
+            "type": "string"
+          },
           "default_enabled": {
             "type": "boolean"
           },
@@ -820,6 +823,9 @@
       "BuiltinProxyGroup": {
         "additionalProperties": false,
         "properties": {
+          "comment": {
+            "type": "string"
+          },
           "default_enabled": {
             "type": "boolean"
           },
@@ -2028,6 +2034,9 @@
       "ExtraProxySpec": {
         "additionalProperties": false,
         "properties": {
+          "comment": {
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -2077,36 +2086,6 @@
         "required": [
           "path"
         ],
-        "type": "object"
-      },
-      "FormatNotes": {
-        "additionalProperties": false,
-        "properties": {
-          "extra_proxies": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "groups": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "rule_providers": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "rules": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          }
-        },
         "type": "object"
       },
       "FormatPolicy": {
@@ -4302,6 +4281,9 @@
       "ProxyGroupSpec": {
         "additionalProperties": false,
         "properties": {
+          "comment": {
+            "type": "string"
+          },
           "icon": {
             "type": "string"
           },
@@ -4568,6 +4550,9 @@
       "RegionGroupsConfig": {
         "additionalProperties": false,
         "properties": {
+          "comment": {
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -4988,6 +4973,9 @@
         "additionalProperties": false,
         "properties": {
           "behavior": {
+            "type": "string"
+          },
+          "comment": {
             "type": "string"
           },
           "interval": {
@@ -6310,21 +6298,6 @@
         ],
         "type": "object"
       },
-      "TemplateNotes": {
-        "additionalProperties": false,
-        "properties": {
-          "clash": {
-            "$ref": "#/components/schemas/FormatNotes"
-          },
-          "premium": {
-            "$ref": "#/components/schemas/FormatNotes"
-          },
-          "surge": {
-            "$ref": "#/components/schemas/FormatNotes"
-          }
-        },
-        "type": "object"
-      },
       "TemplatePreviewInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -6361,9 +6334,6 @@
         "properties": {
           "clash": {
             "type": "string"
-          },
-          "notes": {
-            "$ref": "#/components/schemas/TemplateNotes"
           },
           "policy": {
             "$ref": "#/components/schemas/Customization"

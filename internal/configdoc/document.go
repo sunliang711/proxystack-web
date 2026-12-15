@@ -5,8 +5,6 @@
 package configdoc
 
 import (
-	"strings"
-
 	"proxystack-web/internal/domain"
 	"proxystack-web/internal/generator/sub"
 )
@@ -134,106 +132,18 @@ type RemoteSource struct {
 }
 
 // Templates 是三种订阅格式的自定义模板与精细化控制覆盖配置。
-// Templates 是三种订阅格式的自定义模板、精细化控制覆盖配置与管理端行注释。
+// Templates 是三种订阅格式的自定义模板与精细化控制覆盖配置。
 // 原始模板为空字符串且对应精细配置为空时使用内置默认模板。
 type Templates struct {
 	Clash   string             `json:"clash" yaml:"clash,omitempty"`
 	Premium string             `json:"premium" yaml:"premium,omitempty"`
 	Surge   string             `json:"surge" yaml:"surge,omitempty"`
 	Policy  *sub.Customization `json:"policy,omitempty" yaml:"policy,omitempty"`
-	Notes   *TemplateNotes     `json:"notes,omitempty" yaml:"notes,omitempty"`
 }
 
-// TemplateNotes 保存仅在管理端展示的订阅模板行级注释（按格式分存，不写入订阅包或配置文件）。
-type TemplateNotes struct {
-	Clash   FormatNotes `json:"clash,omitempty" yaml:"clash,omitempty"`
-	Premium FormatNotes `json:"premium,omitempty" yaml:"premium,omitempty"`
-	Surge   FormatNotes `json:"surge,omitempty" yaml:"surge,omitempty"`
-}
-
-// FormatNotes 保存单个订阅格式下四类条目的管理端注释映射。
-type FormatNotes struct {
-	Groups        map[string]string `json:"groups,omitempty" yaml:"groups,omitempty"`
-	Rules         map[string]string `json:"rules,omitempty" yaml:"rules,omitempty"`
-	RuleProviders map[string]string `json:"rule_providers,omitempty" yaml:"rule_providers,omitempty"`
-	ExtraProxies  map[string]string `json:"extra_proxies,omitempty" yaml:"extra_proxies,omitempty"`
-}
-
-// IsZero 判断单个格式是否没有任何管理端注释。
-func (n FormatNotes) IsZero() bool {
-	return len(n.Groups) == 0 && len(n.Rules) == 0 && len(n.RuleProviders) == 0 && len(n.ExtraProxies) == 0
-}
-
-// Normalize 去除空白注释，清理空键；initialize 为 true 时把 nil map 初始化为空 map。
-func (n *FormatNotes) Normalize(initialize bool) {
-	n.Groups = cleanNoteMap(n.Groups, initialize)
-	n.Rules = cleanNoteMap(n.Rules, initialize)
-	n.RuleProviders = cleanNoteMap(n.RuleProviders, initialize)
-	n.ExtraProxies = cleanNoteMap(n.ExtraProxies, initialize)
-}
-
-func cleanNoteMap(in map[string]string, initialize bool) map[string]string {
-	var out map[string]string
-	if initialize {
-		out = map[string]string{}
-	}
-	for k, v := range in {
-		key := strings.TrimSpace(k)
-		val := strings.TrimSpace(v)
-		if key == "" || val == "" {
-			continue
-		}
-		if out == nil {
-			out = map[string]string{}
-		}
-		out[key] = val
-	}
-	return out
-}
-
-// IsZero 判断三种格式是否均无管理端注释。
-func (n TemplateNotes) IsZero() bool {
-	return n.Clash.IsZero() && n.Premium.IsZero() && n.Surge.IsZero()
-}
-
-// Normalize 清理三种格式下的空白注释。
-func (n *TemplateNotes) Normalize(initialize bool) {
-	n.Clash.Normalize(initialize)
-	n.Premium.Normalize(initialize)
-	n.Surge.Normalize(initialize)
-}
-
-// ForFormat 返回指定格式的管理端注释。
-func (n TemplateNotes) ForFormat(format string) FormatNotes {
-	switch format {
-	case sub.FormatClash:
-		return n.Clash
-	case sub.FormatPremium:
-		return n.Premium
-	case sub.FormatSurge:
-		return n.Surge
-	default:
-		return FormatNotes{}
-	}
-}
-
-// SetForFormat 写入指定格式的管理端注释。
-func (n *TemplateNotes) SetForFormat(format string, fn FormatNotes) {
-	switch format {
-	case sub.FormatClash:
-		n.Clash = fn
-	case sub.FormatPremium:
-		n.Premium = fn
-	case sub.FormatSurge:
-		n.Surge = fn
-	}
-}
-
-// IsZero 判断模板、精细配置与注释是否均为空。
+// IsZero 判断模板和精细配置是否均为空。
 func (t Templates) IsZero() bool {
-	return t.Clash == "" && t.Premium == "" && t.Surge == "" &&
-		(t.Policy == nil || t.Policy.IsZero()) &&
-		(t.Notes == nil || t.Notes.IsZero())
+	return t.Clash == "" && t.Premium == "" && t.Surge == "" && (t.Policy == nil || t.Policy.IsZero())
 }
 
 // PolicyOrZero 返回精细化配置（为空时返回已初始化零值）。
@@ -248,33 +158,16 @@ func (t Templates) PolicyOrZero() sub.Customization {
 	return out
 }
 
-// NotesOrZero 返回管理端行注释（为空时返回已初始化零值）。
-func (t Templates) NotesOrZero() TemplateNotes {
-	if t.Notes == nil {
-		var out TemplateNotes
-		out.Normalize(true)
-		return out
-	}
-	out := *t.Notes
-	out.Normalize(true)
-	return out
-}
-
-// Normalize 规范化模板精细配置与注释；全空时置为 nil 以保持序列化工整。
+// Normalize 规范化模板精细配置；全空时置为 nil 以保持序列化工整。
 func (t *Templates) Normalize() {
-	if t.Policy != nil {
-		if t.Policy.IsZero() {
-			t.Policy = nil
-		} else {
-			t.Policy.Normalize()
-		}
+	if t.Policy == nil {
+		return
 	}
-	if t.Notes != nil {
-		t.Notes.Normalize(false)
-		if t.Notes.IsZero() {
-			t.Notes = nil
-		}
+	if t.Policy.IsZero() {
+		t.Policy = nil
+		return
 	}
+	t.Policy.Normalize()
 }
 
 // Encryption 描述口令加密参数。

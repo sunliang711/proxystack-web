@@ -73,6 +73,9 @@ func renderClashLikeResolved(resolved *ResolvedPolicy, nodes []Node) (string, er
 		if err != nil {
 			return "", TemplateError{Message: fmt.Sprintf("render extra proxy %s: %v", ep.Name, err)}
 		}
+		if comment := formatYAMLHeadComment(ep.Comment); comment != "" {
+			node.HeadComment = comment
+		}
 		proxyNodes = append(proxyNodes, node)
 	}
 	proxiesYAML, err := encodeYAMLBlock(proxyNodes, 2)
@@ -110,12 +113,13 @@ func renderClashLikeResolved(resolved *ResolvedPolicy, nodes []Node) (string, er
 		regionTolerance = 200
 	}
 
-	renderedGroups := make([]ProxyGroupSpec, 0, len(resolved.ProxyGroups)+len(regionGroups))
+	renderedGroups := make([]*yaml.Node, 0, len(resolved.ProxyGroups)+len(regionGroups))
 	for _, entry := range resolved.GroupOrder {
 		if entry == TokenRegionGroups {
 			if !regionEnabled {
 				continue
 			}
+			firstRegion := true
 			for _, rg := range regionGroups {
 				rgName, _ := rg["name"].(string)
 				rgProxies, _ := rg["proxy_names"].([]string)
@@ -123,7 +127,7 @@ func renderClashLikeResolved(resolved *ResolvedPolicy, nodes []Node) (string, er
 				if len(rgProxies) == 0 {
 					continue
 				}
-				renderedGroups = append(renderedGroups, ProxyGroupSpec{
+				spec := ProxyGroupSpec{
 					Name:      rgName,
 					Type:      "url-test",
 					URL:       regionTestURL,
@@ -131,7 +135,16 @@ func renderClashLikeResolved(resolved *ResolvedPolicy, nodes []Node) (string, er
 					Tolerance: regionTolerance,
 					Proxies:   append([]string(nil), rgProxies...),
 					Icon:      rgIcon,
-				})
+				}
+				if firstRegion {
+					spec.Comment = resolved.RegionGroups.Comment
+					firstRegion = false
+				}
+				node, err := renderClashProxyGroupNode(spec)
+				if err != nil {
+					return "", TemplateError{Message: fmt.Sprintf("encode proxy-group %s: %v", rgName, err)}
+				}
+				renderedGroups = append(renderedGroups, node)
 			}
 			continue
 		}
@@ -144,7 +157,11 @@ func renderClashLikeResolved(resolved *ResolvedPolicy, nodes []Node) (string, er
 			expanded = []string{"DIRECT"}
 		}
 		g.Proxies = expanded
-		renderedGroups = append(renderedGroups, g)
+		node, err := renderClashProxyGroupNode(g)
+		if err != nil {
+			return "", TemplateError{Message: fmt.Sprintf("encode proxy-group %s: %v", g.Name, err)}
+		}
+		renderedGroups = append(renderedGroups, node)
 	}
 
 	groupsYAML, err := encodeYAMLBlock(renderedGroups, 2)
@@ -159,7 +176,7 @@ func renderClashLikeResolved(resolved *ResolvedPolicy, nodes []Node) (string, er
 		providersNode := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 		for _, p := range resolved.RuleProviders {
 			valNode := &yaml.Node{}
-			// 保持字段序列化结构清晰一致。
+			// 保持字段序列化结构清晰一致（不把 Comment 序列化为 YAML 属性）。
 			entry := struct {
 				Behavior string `yaml:"behavior,omitempty"`
 				Type     string `yaml:"type,omitempty"`
@@ -176,7 +193,11 @@ func renderClashLikeResolved(resolved *ResolvedPolicy, nodes []Node) (string, er
 			if err := valNode.Encode(entry); err != nil {
 				return "", TemplateError{Message: fmt.Sprintf("encode rule-provider %s: %v", p.Name, err)}
 			}
-			providersNode.Content = append(providersNode.Content, yamlString(p.Name), valNode)
+			nameNode := yamlString(p.Name)
+			if comment := formatYAMLHeadComment(p.Comment); comment != "" {
+				nameNode.HeadComment = comment
+			}
+			providersNode.Content = append(providersNode.Content, nameNode, valNode)
 		}
 		providersYAML, err := encodeYAMLBlock(providersNode, 2)
 		if err != nil {
@@ -189,6 +210,7 @@ func renderClashLikeResolved(resolved *ResolvedPolicy, nodes []Node) (string, er
 
 	out.WriteString("rules:\n")
 	for _, item := range resolved.Rules {
+		writeYAMLComments(&out, "  ", item.Comment)
 		for _, line := range item.Lines {
 			out.WriteString("  - ")
 			out.WriteString(line)
@@ -216,6 +238,7 @@ func renderSurgeResolved(resolved *ResolvedPolicy, nodes []Node, managed SurgeMa
 	if len(resolved.ExtraProxies) > 0 {
 		out.WriteString("\n")
 		for _, ep := range resolved.ExtraProxies {
+			writeSurgeComments(&out, ep.Comment)
 			switch ep.Type {
 			case "raw":
 				out.WriteString(strings.TrimSpace(ep.RawLine))
@@ -279,12 +302,17 @@ func renderSurgeResolved(resolved *ResolvedPolicy, nodes []Node, managed SurgeMa
 			if !regionEnabled {
 				continue
 			}
+			firstRegion := true
 			for _, rg := range surgeContext.regionGroups {
 				rgName, _ := rg["name"].(string)
 				rgProxies, _ := rg["proxy_names"].([]string)
 				rgIcon, _ := rg["icon_url"].(string)
 				if len(rgProxies) == 0 {
 					continue
+				}
+				if firstRegion {
+					writeSurgeComments(&out, resolved.RegionGroups.Comment)
+					firstRegion = false
 				}
 				out.WriteString(formatSurgeProxyGroup(ProxyGroupSpec{
 					Name:      rgName,
@@ -309,17 +337,14 @@ func renderSurgeResolved(resolved *ResolvedPolicy, nodes []Node, managed SurgeMa
 			expanded = []string{"DIRECT"}
 		}
 		g.Proxies = expanded
+		writeSurgeComments(&out, g.Comment)
 		out.WriteString(formatSurgeProxyGroup(g))
 		out.WriteString("\n")
 	}
 
 	out.WriteString("\n[Rule]\n\n")
 	for _, item := range resolved.Rules {
-		if item.Comment != "" {
-			out.WriteString("# > ")
-			out.WriteString(item.Comment)
-			out.WriteString("\n")
-		}
+		writeSurgeComments(&out, item.Comment)
 		for _, line := range item.Lines {
 			out.WriteString(line)
 			out.WriteString("\n")
@@ -403,6 +428,76 @@ func renderExtraClashProxyNode(ep ExtraProxySpec) (*yaml.Node, error) {
 		}
 	}
 	return yamlMapping(pairs...), nil
+}
+
+func renderClashProxyGroupNode(g ProxyGroupSpec) (*yaml.Node, error) {
+	entry := struct {
+		Name      string   `yaml:"name"`
+		Type      string   `yaml:"type"`
+		Proxies   []string `yaml:"proxies"`
+		URL       string   `yaml:"url,omitempty"`
+		Interval  int      `yaml:"interval,omitempty"`
+		Tolerance int      `yaml:"tolerance,omitempty"`
+		Timeout   int      `yaml:"timeout,omitempty"`
+		Strategy  string   `yaml:"strategy,omitempty"`
+		Icon      string   `yaml:"icon,omitempty"`
+	}{
+		Name:      g.Name,
+		Type:      g.Type,
+		Proxies:   g.Proxies,
+		URL:       g.URL,
+		Interval:  g.Interval,
+		Tolerance: g.Tolerance,
+		Timeout:   g.Timeout,
+		Strategy:  g.Strategy,
+		Icon:      g.Icon,
+	}
+	node := &yaml.Node{}
+	if err := node.Encode(entry); err != nil {
+		return nil, err
+	}
+	if comment := formatYAMLHeadComment(g.Comment); comment != "" {
+		node.HeadComment = comment
+	}
+	return node, nil
+}
+
+func commentLines(comment string) []string {
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(comment), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func formatYAMLHeadComment(comment string) string {
+	lines := commentLines(comment)
+	if len(lines) == 0 {
+		return ""
+	}
+	for i, line := range lines {
+		lines[i] = "# " + line
+	}
+	return strings.Join(lines, "\n")
+}
+
+func writeYAMLComments(out *strings.Builder, indent string, comment string) {
+	for _, line := range commentLines(comment) {
+		out.WriteString(indent)
+		out.WriteString("# ")
+		out.WriteString(line)
+		out.WriteString("\n")
+	}
+}
+
+func writeSurgeComments(out *strings.Builder, comment string) {
+	for _, line := range commentLines(comment) {
+		out.WriteString("# > ")
+		out.WriteString(line)
+		out.WriteString("\n")
+	}
 }
 
 func encodeYAMLBlock(value any, indent int) (string, error) {
