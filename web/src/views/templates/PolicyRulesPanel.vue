@@ -4,9 +4,9 @@ import {
   NAlert, NButton, NDataTable, NDrawer, NDrawerContent, NEllipsis, NForm, NFormItem, NInput,
   NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSpace, NSwitch, NTag, NText, type DataTableColumns,
 } from 'naive-ui'
-import { rowNoteTip } from '../../util/table'
+import { rowNoteTip, sortActionButtons } from '../../util/table'
 import {
-  moveArrayItem, resolveExtraProxies, resolveProxyGroups, resolveRules, toggleRule,
+  insertAfterInOrder, makeCopyName, moveArrayItemTo, resolveExtraProxies, resolveProxyGroups, resolveRules, toggleRule,
   type BuiltinManifest, type FormatPolicy, type RuleRow,
 } from './policyHelpers'
 
@@ -90,13 +90,15 @@ const columns = computed<DataTableColumns<RuleRow>>(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 240,
+    width: 268,
     render: (row) => {
       const idx = rows.value.findIndex((item) => item.id === row.id)
-      return h(NSpace, { size: 4, wrap: false }, () => [
-        h(NButton, { size: 'tiny', quaternary: true, disabled: idx <= 0, onClick: () => moveRule(idx, -1) }, () => '上移'),
-        h(NButton, { size: 'tiny', quaternary: true, disabled: idx < 0 || idx >= rows.value.length - 1, onClick: () => moveRule(idx, 1) }, () => '下移'),
+      return h(NSpace, { size: 4, align: 'center', wrap: false }, () => [
+        ...sortActionButtons(idx, rows.value.length, (target) => moveRuleTo(idx, target)),
         h(NButton, { size: 'tiny', onClick: () => openEdit(row) }, () => '编辑'),
+        !row.isPack
+          ? h(NButton, { size: 'tiny', quaternary: true, onClick: () => duplicateRule(row) }, () => '复制')
+          : null,
         row.origin === 'modified'
           ? h(NButton, { size: 'tiny', quaternary: true, onClick: () => resetRule(row.id) }, () => '还原')
           : null,
@@ -111,9 +113,29 @@ const columns = computed<DataTableColumns<RuleRow>>(() => [
   },
 ])
 
-function moveRule(index: number, delta: number) {
+function moveRuleTo(fromIndex: number, toIndex: number) {
   const ids = rows.value.map((row) => row.id)
-  props.policy.rule_order = moveArrayItem(ids, index, delta)
+  props.policy.rule_order = moveArrayItemTo(ids, fromIndex, toIndex)
+}
+
+function duplicateRule(row: RuleRow) {
+  if (row.isPack || !row.rule.trim()) return
+  const existingIDs = [
+    ...props.manifest.rules.map((item) => item.id),
+    ...(props.policy.custom_rules ?? []).map((item) => item.id),
+  ]
+  const id = makeCopyName(row.id, existingIDs)
+  props.policy.custom_rules = [
+    ...(props.policy.custom_rules ?? []),
+    {
+      id,
+      rule: row.rule,
+      placement: row.placement || 'prepend',
+      comment: row.comment,
+    },
+  ]
+  const ids = rows.value.map((item) => item.id)
+  props.policy.rule_order = insertAfterInOrder(ids, row.id, id)
 }
 
 function openCreate(placement: 'prepend' | 'append') {

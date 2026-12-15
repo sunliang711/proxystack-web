@@ -8,7 +8,7 @@ import YAML from 'yaml'
 import CodeEditor from '../../components/CodeEditor.vue'
 import { rowNoteTip } from '../../util/table'
 import {
-  DEFAULT_RULESET_BASE_URL, resolveExtraProxies, toggleExtraProxy, toggleProxyGroup, toggleRule,
+  DEFAULT_RULESET_BASE_URL, makeCopyName, resolveExtraProxies, resolveProxyGroups, toggleExtraProxy, toggleProxyGroup, toggleRule,
   type BuiltinManifest, type ExtraProxyRow, type ExtraProxySpec, type FormatPolicy,
 } from './policyHelpers'
 
@@ -82,10 +82,11 @@ const columns = computed<DataTableColumns<ExtraProxyRow>>(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 150,
+    width: 190,
     render: (row) =>
       h(NSpace, { size: 4, wrap: false }, () => [
         h(NButton, { size: 'tiny', onClick: () => openEdit(row) }, () => '编辑'),
+        h(NButton, { size: 'tiny', quaternary: true, onClick: () => duplicateExtra(row) }, () => '复制'),
         row.origin === 'modified'
           ? h(NButton, { size: 'tiny', quaternary: true, onClick: () => resetExtra(row.id) }, () => '还原')
           : null,
@@ -98,6 +99,38 @@ const columns = computed<DataTableColumns<ExtraProxyRow>>(() => [
       ]),
   },
 ])
+
+function duplicateExtra(row: ExtraProxyRow) {
+  const existingIDs = [
+    ...props.manifest.extra_proxies.map((item) => item.id),
+    ...(props.policy.custom_extra_proxies ?? []).map((item) => item.id),
+  ]
+  const existingNames = [
+    ...props.manifest.extra_proxies.map((item) => item.name),
+    ...(props.policy.custom_extra_proxies ?? []).map((item) => item.name),
+    ...resolveProxyGroups(props.manifest, props.policy).map((item) => item.key),
+  ]
+  const existingSections = [
+    ...props.manifest.extra_proxies.map((item) => item.section_name ?? ''),
+    ...(props.policy.custom_extra_proxies ?? []).map((item) => item.section_name ?? ''),
+  ].filter(Boolean)
+
+  const id = makeCopyName(row.id, existingIDs)
+  const name = makeCopyName(row.spec.name, existingNames)
+  const copy: ExtraProxySpec = {
+    ...JSON.parse(JSON.stringify(row.spec)),
+    id,
+    name,
+  }
+  if (props.manifest.format === 'surge' && copy.type !== 'raw' && copy.section_name) {
+    copy.section_name = makeCopyName(copy.section_name, existingSections)
+  }
+  const list = [...(props.policy.custom_extra_proxies ?? [])]
+  const idx = row.origin === 'custom' ? list.findIndex((item) => item.id === row.id) : -1
+  if (idx >= 0) list.splice(idx + 1, 0, copy)
+  else list.push(copy)
+  props.policy.custom_extra_proxies = list
+}
 
 function openCreate() {
   const isSurge = props.manifest.format === 'surge'

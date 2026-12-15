@@ -99,3 +99,11 @@ test('统一注释字段在 resolveExtraProxies/Groups/Providers/Rules 与 regio
   const rules = helpers.resolveRules(sampleManifest, policy)
   assert.equal(rules.find((r) => r.id === 'ruleset_claude').comment, 'Claude 规则')
 })
+
+test('置顶/置底/插入下方与自动生成 _COPY 名称行为正确', () => {
+  assert.deepEqual(helpers.moveArrayItemTo(['a', 'b', 'c', 'd'], 2, 0), ['c', 'a', 'b', 'd'])
+  assert.deepEqual(helpers.moveArrayItemTo(['a', 'b', 'c', 'd'], 1, 3), ['a', 'c', 'd', 'b'])
+  assert.deepEqual(helpers.insertAfterInOrder(['a', 'b', 'c'], 'b', 'b_COPY'), ['a', 'b', 'b_COPY', 'c'])
+  assert.equal(helpers.makeCopyName('Claude', ['Claude', 'ProxyList']), 'Claude_COPY')
+  assert.equal(helpers.makeCopyName('Claude', ['Claude', 'Claude_COPY']), 'Claude_COPY_2')
+})

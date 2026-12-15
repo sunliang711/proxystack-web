@@ -5,9 +5,9 @@ import {
   NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSpace, NSwitch, NTag, NText, type DataTableColumns,
 } from 'naive-ui'
 import OrderedPicker from '../../components/OrderedPicker.vue'
-import { rowNoteTip } from '../../util/table'
+import { rowNoteTip, sortActionButtons } from '../../util/table'
 import {
-  moveArrayItem, resolveExtraProxies, resolveProxyGroups, toggleProxyGroup,
+  insertAfterInOrder, makeCopyName, moveArrayItemTo, resolveExtraProxies, resolveProxyGroups, toggleProxyGroup,
   TOKEN_ALL_PROXIES, TOKEN_REGION_GROUPS,
   type BuiltinManifest, type FormatPolicy, type ProxyGroupRow, type ProxyGroupSpec,
 } from './policyHelpers'
@@ -85,13 +85,15 @@ const columns = computed<DataTableColumns<ProxyGroupRow>>(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 240,
+    width: 268,
     render: (row) => {
       const idx = rows.value.findIndex((item) => item.key === row.key)
-      return h(NSpace, { size: 4, wrap: false }, () => [
-        h(NButton, { size: 'tiny', quaternary: true, disabled: idx <= 0, onClick: () => moveGroup(idx, -1) }, () => '上移'),
-        h(NButton, { size: 'tiny', quaternary: true, disabled: idx < 0 || idx >= rows.value.length - 1, onClick: () => moveGroup(idx, 1) }, () => '下移'),
+      return h(NSpace, { size: 4, align: 'center', wrap: false }, () => [
+        ...sortActionButtons(idx, rows.value.length, (target) => moveGroupTo(idx, target)),
         h(NButton, { size: 'tiny', onClick: () => openEdit(row) }, () => '编辑'),
+        !row.isRegionSlot
+          ? h(NButton, { size: 'tiny', quaternary: true, onClick: () => duplicateGroup(row) }, () => '复制')
+          : null,
         row.origin === 'modified'
           ? h(NButton, { size: 'tiny', quaternary: true, onClick: () => resetGroup(row.key) }, () => '还原')
           : null,
@@ -106,9 +108,26 @@ const columns = computed<DataTableColumns<ProxyGroupRow>>(() => [
   },
 ])
 
-function moveGroup(index: number, delta: number) {
+function moveGroupTo(fromIndex: number, toIndex: number) {
   const keys = rows.value.map((row) => row.key)
-  props.policy.group_order = moveArrayItem(keys, index, delta)
+  props.policy.group_order = moveArrayItemTo(keys, fromIndex, toIndex)
+}
+
+function duplicateGroup(row: ProxyGroupRow) {
+  if (row.isRegionSlot) return
+  const existing = [
+    ...props.manifest.proxy_groups.map((item) => item.name),
+    ...(props.policy.custom_groups ?? []).map((item) => item.name),
+    ...resolveExtraProxies(props.manifest, props.policy).map((item) => item.spec.name),
+  ]
+  const name = makeCopyName(row.key, existing)
+  const copy: ProxyGroupSpec = {
+    ...JSON.parse(JSON.stringify(row.spec)),
+    name,
+  }
+  props.policy.custom_groups = [...(props.policy.custom_groups ?? []), copy]
+  const keys = rows.value.map((item) => item.key)
+  props.policy.group_order = insertAfterInOrder(keys, row.key, name)
 }
 
 function openCreate() {

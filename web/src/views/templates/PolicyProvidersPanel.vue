@@ -6,7 +6,7 @@ import {
 } from 'naive-ui'
 import { rowNoteTip } from '../../util/table'
 import {
-  DEFAULT_RULESET_BASE_URL, resolveRuleProviders,
+  DEFAULT_RULESET_BASE_URL, makeCopyName, resolveRuleProviders,
   type BuiltinManifest, type FormatPolicy, type RuleProviderRow, type RuleProviderSpec,
 } from './policyHelpers'
 
@@ -72,10 +72,11 @@ const columns = computed<DataTableColumns<RuleProviderRow>>(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 140,
+    width: 185,
     render: (row) =>
       h(NSpace, { size: 4, wrap: false }, () => [
         h(NButton, { size: 'tiny', onClick: () => openEdit(row) }, () => '编辑'),
+        h(NButton, { size: 'tiny', quaternary: true, onClick: () => duplicateProvider(row) }, () => '复制'),
         row.origin === 'modified'
           ? h(NButton, { size: 'tiny', quaternary: true, onClick: () => resetProvider(row.name) }, () => '还原')
           : null,
@@ -88,6 +89,23 @@ const columns = computed<DataTableColumns<RuleProviderRow>>(() => [
       ]),
   },
 ])
+
+function duplicateProvider(row: RuleProviderRow) {
+  const existing = [
+    ...props.manifest.rule_providers.map((item) => item.name),
+    ...(props.policy.custom_rule_providers ?? []).map((item) => item.name),
+  ]
+  const name = makeCopyName(row.name, existing)
+  const copy: RuleProviderSpec = {
+    ...JSON.parse(JSON.stringify(row.spec)),
+    name,
+  }
+  const list = [...(props.policy.custom_rule_providers ?? [])]
+  const idx = row.origin === 'custom' ? list.findIndex((item) => item.name === row.name) : -1
+  if (idx >= 0) list.splice(idx + 1, 0, copy)
+  else list.push(copy)
+  props.policy.custom_rule_providers = list
+}
 
 function toggleProvider(name: string, enabled: boolean) {
   const list = (props.policy.disabled_rule_providers ?? []).filter((item) => item !== name)

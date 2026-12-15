@@ -463,11 +463,36 @@ export function extractRuleTarget(rule: string): string {
   return parts[idx]?.trim() ?? ''
 }
 
-export function moveArrayItem(list: string[], index: number, delta: number): string[] {
+export function moveArrayItemTo(list: string[], fromIndex: number, toIndex: number): string[] {
   const next = [...list]
-  const target = index + delta
-  if (index < 0 || index >= next.length || target < 0 || target >= next.length) return next
-  const [item] = next.splice(index, 1)
-  next.splice(target, 0, item!)
+  if (fromIndex < 0 || fromIndex >= next.length || toIndex < 0 || toIndex >= next.length || fromIndex === toIndex) {
+    return next
+  }
+  const [item] = next.splice(fromIndex, 1)
+  next.splice(toIndex, 0, item!)
   return next
+}
+
+export function moveArrayItem(list: string[], index: number, delta: number): string[] {
+  return moveArrayItemTo(list, index, index + delta)
+}
+
+export function insertAfterInOrder(list: string[], afterKey: string, newKey: string): string[] {
+  const next = list.filter((item) => item !== newKey)
+  const idx = next.indexOf(afterKey)
+  if (idx >= 0) {
+    next.splice(idx + 1, 0, newKey)
+  } else {
+    next.push(newKey)
+  }
+  return next
+}
+
+export function makeCopyName(base: string, existing: Iterable<string>): string {
+  const used = new Set(existing)
+  const first = `${base}_COPY`
+  if (!used.has(first)) return first
+  let index = 2
+  while (used.has(`${base}_COPY_${index}`)) index++
+  return `${base}_COPY_${index}`
 }
