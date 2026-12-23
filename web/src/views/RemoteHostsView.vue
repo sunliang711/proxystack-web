@@ -38,7 +38,7 @@ const adoptingName = ref('')
 
 const inspectModal = ref<{ host: RemoteHostView; result: InspectResult } | null>(null)
 const clientsHost = ref<RemoteHostView | null>(null)
-const editing = ref<{ id?: number; draft: RemoteHost; authorizedKeysEntry?: string } | null>(null)
+const editing = ref<{ id?: number; setupMode: 'adopt' | 'deploy'; draft: RemoteHost; authorizedKeysEntry?: string } | null>(null)
 const errors = ref<FormErrors>(emptyErrors())
 const overridesOpen = ref<string[]>([])
 const userFilter = ref('')
@@ -118,7 +118,7 @@ function openCreate() {
   errors.value = emptyErrors()
   userFilter.value = ''
   overridesOpen.value = []
-  editing.value = { draft: blankHost() }
+  editing.value = { setupMode: 'adopt', draft: blankHost() }
 }
 
 function openEdit(view: RemoteHostView) {
@@ -162,7 +162,7 @@ function openEdit(view: RemoteHostView) {
     remark: view.remark ?? '',
     display_template: view.display_template ?? '',
   }))
-  editing.value = { id: view.id, draft, authorizedKeysEntry: view.authorized_keys_entry }
+  editing.value = { id: view.id, setupMode: 'deploy', draft, authorizedKeysEntry: view.authorized_keys_entry }
 }
 
 watch(
@@ -295,10 +295,13 @@ const visibleUserRefs = computed(() => {
     .filter(({ ref }) => !filter || ref.user.toLowerCase().includes(filter))
 })
 
-async function saveHost() {
+async function saveHost(inspectAfter = false) {
   if (!editing.value) return
   saving.value = true
-  const { id, draft } = editing.value
+  const { id, setupMode, draft } = editing.value
+  if (!id && setupMode === 'adopt' && !draft.server) {
+    draft.server = draft.ssh_host
+  }
   const res = id
     ? await api.PUT('/api/remote-hosts/{id}', { params: { path: { id } }, body: draft })
     : await api.POST('/api/remote-hosts', { body: draft })
@@ -308,10 +311,14 @@ async function saveHost() {
     message.error(problemMessage(res.error, '保存远端主机失败'))
     return
   }
+  const saved = res.data
   errors.value = emptyErrors()
   editing.value = null
   message.success('远端主机配置已保存')
   await load()
+  if (inspectAfter) {
+    await inspectHost(saved)
+  }
 }
 
 async function removeHost(host: RemoteHostView) {
@@ -426,18 +433,19 @@ const columns: DataTableColumns<RemoteHostView> = [
   {
     title: '最近探测 / 应用',
     key: 'status',
-    minWidth: 190,
+    minWidth: 200,
     render: (row) => h(NSpace, { vertical: true, size: 2 }, () => [
       row.last_apply_error
         ? h(NText, { type: 'error', style: 'font-size: 12px' }, () => `应用失败：${row.last_apply_error}`)
         : Date.parse(row.last_apply_at) > 0
           ? h(NText, { depth: 3, style: 'font-size: 12px' }, () => `应用：${formatTime(row.last_apply_at)}`)
-          : h(NText, { depth: 3, style: 'font-size: 12px' }, () => '尚未应用'),
+          : h(NText, { depth: 3, style: 'font-size: 12px' }, () => '尚未下发应用（不会改动远端）'),
       row.last_inspect_error
         ? h(NText, { type: 'error', style: 'font-size: 12px' }, () => `探测失败：${row.last_inspect_error}`)
         : Date.parse(row.last_inspect_at) > 0
-          ? h(NText, { depth: 3, style: 'font-size: 12px' }, () => `探测：${formatTime(row.last_inspect_at)}`)
-          : null,
+          ? h(NText, { depth: 3, style: 'font-size: 12px' }, () =>
+            `探测：${formatTime(row.last_inspect_at)}${row.last_inspect?.instances?.length ? `（发现 ${row.last_inspect.instances.length} 个实例）` : ''}`)
+          : h(NText, { depth: 3, style: 'font-size: 12px' }, () => '建议先点「探测」检查存量服务'),
     ]),
   },
   {
@@ -445,19 +453,22 @@ const columns: DataTableColumns<RemoteHostView> = [
     key: 'actions',
     width: 310,
     fixed: 'right',
-    render: (row) => h(NSpace, { size: 4, wrap: false }, () => [
-      h(NButton, { size: 'small', loading: inspectingId.value === row.id, onClick: () => inspectHost(row) }, () => '探测'),
-      h(NButton, { size: 'small', onClick: () => { clientsHost.value = row } }, () => '独立客户端'),
-      h(NPopconfirm, { onPositiveClick: () => applyHost(row) }, {
-        trigger: () => h(NButton, { size: 'small', type: row.pending ? 'primary' : 'default', loading: applyingId.value === row.id || row.applying }, () => '应用'),
-        default: () => `通过 SSH 将配置写入 ${row.ssh_host} 并重启 ${row.service_name}，同时禁用旧 xray-traffic 定时器？`,
-      }),
-      h(NButton, { size: 'small', onClick: () => openEdit(row) }, () => '编辑'),
-      h(NPopconfirm, { onPositiveClick: () => removeHost(row) }, {
-        trigger: () => h(NButton, { size: 'small', type: 'error', quaternary: true }, () => '删除'),
-        default: () => `删除远端主机 ${row.name}？`,
-      }),
-    ]),
+    render: (row) => {
+      const neverInspected = Date.parse(row.last_inspect_at) <= 0 && Date.parse(row.last_apply_at) <= 0
+      return h(NSpace, { size: 4, wrap: false }, () => [
+        h(NButton, { size: 'small', type: neverInspected ? 'primary' : 'default', loading: inspectingId.value === row.id, onClick: () => inspectHost(row) }, () => '探测'),
+        h(NButton, { size: 'small', onClick: () => { clientsHost.value = row } }, () => '独立客户端'),
+        h(NPopconfirm, { onPositiveClick: () => applyHost(row) }, {
+          trigger: () => h(NButton, { size: 'small', type: !neverInspected && row.pending ? 'primary' : 'default', loading: applyingId.value === row.id || row.applying }, () => '应用'),
+          default: () => `通过 SSH 将配置写入 ${row.ssh_host} 并重启 ${row.service_name}，同时禁用旧 xray-traffic 定时器？`,
+        }),
+        h(NButton, { size: 'small', onClick: () => openEdit(row) }, () => '编辑'),
+        h(NPopconfirm, { onPositiveClick: () => removeHost(row) }, {
+          trigger: () => h(NButton, { size: 'small', type: 'error', quaternary: true }, () => '删除'),
+          default: () => `删除远端主机 ${row.name}？`,
+        }),
+      ])
+    },
   },
 ]
 </script>
@@ -502,6 +513,20 @@ const columns: DataTableColumns<RemoteHostView> = [
     <NDrawerContent v-if="editing" :title="editing.id ? `编辑远端主机：${editing.draft.name}` : '添加远端主机'" closable>
       <ErrorList :errors="errors.global" />
       <NForm label-placement="left" label-width="140">
+        <NFormItem v-if="!editing.id" label="接入方式">
+          <NRadioGroup v-model:value="editing.setupMode">
+            <NRadioButton value="adopt">接管已有服务（先探测导入）</NRadioButton>
+            <NRadioButton value="deploy">全新部署节点</NRadioButton>
+          </NRadioGroup>
+        </NFormItem>
+
+        <NAlert v-if="!editing.id && editing.setupMode === 'adopt'" type="info" :bordered="false" style="margin-bottom: 16px">
+          只填名称与 SSH 信息即可保存，<b>不会覆盖或修改远端现有服务</b>。保存后点击「探测 → 接管此实例」，即可把原节点协议参数、现有客户端以及附加的 SOCKS 等入站自动导入面板；最后点列表上的「应用」才会补全 API/Stats 并接管流量统计。
+        </NAlert>
+        <NAlert v-else type="info" :bordered="false" style="margin-bottom: 16px">
+          此处保存仅写入面板配置，<b>不会直接改动远端机器</b>；若远端已有存量服务，请先用列表上的「探测 → 接管此实例」自动回填原配置。只有点击列表上的「应用」后才会真正通过 SSH 写入并重启远端服务。
+        </NAlert>
+
         <NFormItem label="主机名称" required v-bind="f('name', '系统内唯一名称，用于统计与上游引用')">
           <NInput v-model:value="editing.draft.name" placeholder="例如 yang-us1" />
         </NFormItem>
@@ -544,7 +569,8 @@ const columns: DataTableColumns<RemoteHostView> = [
           />
         </NCard>
 
-        <NCard size="small" title="节点协议与参数（VMess / VLESS 二选一）" style="margin-bottom: 16px">
+        <template v-if="editing.id || editing.setupMode === 'deploy'">
+        <NCard size="small" title="节点协议与参数（VMess / VLESS 二选一，仅点「应用」后写入远端）" style="margin-bottom: 16px">
           <NFormItem label="节点协议" required v-bind="f('protocol')">
             <NRadioGroup v-model:value="editing.draft.protocol">
               <NRadioButton value="vless">VLESS (Reality)</NRadioButton>
@@ -687,11 +713,14 @@ const columns: DataTableColumns<RemoteHostView> = [
             </NFormItem>
           </template>
         </NCard>
+        </template>
       </NForm>
       <template #footer>
         <NSpace justify="end">
           <NButton @click="editing = null">取消</NButton>
-          <NButton type="primary" :loading="saving" :disabled="!editing.draft.name || !editing.draft.ssh_host" @click="saveHost">保存</NButton>
+          <NButton v-if="!editing.id && editing.setupMode === 'adopt'" :loading="saving" :disabled="!editing.draft.name || !editing.draft.ssh_host" @click="saveHost(false)">仅保存 SSH</NButton>
+          <NButton v-if="!editing.id && editing.setupMode === 'adopt'" type="primary" :loading="saving" :disabled="!editing.draft.name || !editing.draft.ssh_host" @click="saveHost(true)">保存并立即探测</NButton>
+          <NButton v-else type="primary" :loading="saving" :disabled="!editing.draft.name || !editing.draft.ssh_host" @click="saveHost(false)">保存配置</NButton>
         </NSpace>
       </template>
     </NDrawerContent>
