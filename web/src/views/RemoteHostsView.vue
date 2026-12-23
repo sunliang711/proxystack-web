@@ -480,7 +480,7 @@ const columns: DataTableColumns<RemoteHostView> = [
         <NTag size="small" type="info" :bordered="false">全系统共用</NTag>
       </template>
       <NSpace v-if="identity?.configured" vertical :size="12">
-        <NDescriptions :column="2" label-placement="left" bordered size="small">
+        <NDescriptions :column="1" label-placement="left" bordered size="small" :label-style="{ width: '110px', whiteSpace: 'nowrap' }">
           <NDescriptionsItem label="公钥指纹"><NTag size="small">{{ identity.fingerprint }}</NTag></NDescriptionsItem>
           <NDescriptionsItem label="生成时间">{{ formatTime(identity.created_at) }}</NDescriptionsItem>
         </NDescriptions>
@@ -734,7 +734,7 @@ const columns: DataTableColumns<RemoteHostView> = [
     @update:show="(v) => !v && (inspectModal = null)"
   >
     <NSpace v-if="inspectModal" vertical :size="16">
-      <NDescriptions :column="2" label-placement="left" bordered size="small">
+      <NDescriptions :column="1" label-placement="left" bordered size="small" :label-style="{ width: '120px', whiteSpace: 'nowrap' }">
         <NDescriptionsItem label="系统架构">{{ inspectModal.result.os }} / {{ inspectModal.result.arch }}</NDescriptionsItem>
         <NDescriptionsItem label="特权检查">
           <NTag size="small" :type="inspectModal.result.sudo ? 'success' : 'error'">{{ inspectModal.result.sudo ? 'root / 免密 sudo 可用' : '权限不足' }}</NTag>
@@ -747,12 +747,12 @@ const columns: DataTableColumns<RemoteHostView> = [
         </NDescriptionsItem>
         <NDescriptionsItem label="公网 IPv4">{{ inspectModal.result.public_ipv4 || '—' }}</NDescriptionsItem>
         <NDescriptionsItem label="旧流量定时器">
-        <NTag v-if="inspectModal.result.legacy_traffic_timers.length" size="small" type="warning">
-          发现 {{ inspectModal.result.legacy_traffic_timers.join(', ') }}（应用时自动关闭）
-        </NTag>
-        <span v-else>无冲突</span>
-      </NDescriptionsItem>
-    </NDescriptions>
+          <NTag v-if="inspectModal.result.legacy_traffic_timers.length" size="small" type="warning">
+            发现 {{ inspectModal.result.legacy_traffic_timers.join(', ') }}（应用时自动关闭）
+          </NTag>
+          <span v-else>无冲突</span>
+        </NDescriptionsItem>
+      </NDescriptions>
 
       <NCard v-if="inspectModal.result.stages?.length" size="small" title="探测阶段">
         <NSpace vertical :size="6">
