@@ -2,9 +2,7 @@ package remotehost
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -234,13 +232,24 @@ func disableTimers(ctx context.Context, client *ssh.Client, endpoint sshutil.End
 }
 
 // ApplyNode 在远端主机上部署或更新节点配置（vmess-websocket 与 vless-reality 二选一），并确保开启 HandlerService 与 tag。
+// 常见更新路径合并为「预检停冲突」与「Nginx/防火墙/Xray校验重启」两次 SSH 会话，显著降低跨境延迟开销。
 func (SSHClient) ApplyNode(ctx context.Context, identity sshutil.Identity, endpoint sshutil.Endpoint, spec NodeSpec, logf Logf) (*ApplyResult, error) {
 	if spec.Protocol != ProtocolVmess && spec.Protocol != ProtocolVless {
 		return nil, fmt.Errorf("unsupported remote protocol: %s", spec.Protocol)
 	}
+	if spec.Protocol == ProtocolVmess && spec.Domain == "" {
+		return nil, errors.New("domain is required for vmess-websocket")
+	}
 	configBytes, err := RenderXrayJSON(spec)
 	if err != nil {
 		return nil, err
+	}
+	var nginxConf string
+	if spec.Protocol == ProtocolVmess && spec.TLSMode != TLSModeXray {
+		nginxConf, err = RenderNginxSiteConf(spec.Domain, spec.WSPath, spec.Port, spec.LocalPort)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	logf.log("Connecting to %s@%s", endpoint.SSHUser, endpoint.Address())
@@ -250,43 +259,29 @@ func (SSHClient) ApplyNode(ctx context.Context, identity sshutil.Identity, endpo
 	}
 	defer conn.Close()
 
-	if _, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedCommand(endpoint.SSHUser, "/bin/true"), nil); err != nil {
-		return nil, errors.New("SSH user must be root or support passwordless sudo")
-	}
-
 	res := &ApplyResult{
 		ServiceName: ServiceNameFor(spec.Protocol),
 		ConfigPath:  filepath.Join(XrayConfigDir, ServiceNameFor(spec.Protocol)+".json"),
 	}
 
-	disabledTimers, err := disableTimers(ctx, conn.Client, endpoint)
+	preflightOut, _, err := sshutil.RunCommandStdout(ctx, conn.Client, "sh -s", strings.NewReader(buildApplyPreflightScript(spec, endpoint.SSHUser)))
+	if err != nil {
+		return nil, fmt.Errorf("remote preflight failed: %w", err)
+	}
+	pre, err := parseApplyPreflightOutput(string(preflightOut))
 	if err != nil {
 		return nil, err
 	}
-	res.DisabledTimers = disabledTimers
-	if len(disabledTimers) > 0 {
-		logf.log("Disabled legacy traffic units: %s", strings.Join(disabledTimers, ", "))
+	res.DisabledTimers = pre.DisabledTimers
+	res.StoppedConflicts = pre.StoppedConflicts
+	if len(pre.DisabledTimers) > 0 {
+		logf.log("Disabled legacy traffic units: %s", strings.Join(pre.DisabledTimers, ", "))
+	}
+	for _, unit := range pre.StoppedConflicts {
+		logf.log("Stopped conflicting service %s", unit)
 	}
 
-	// 停掉互斥的另一种协议和单文件 xray.service，避免 443 或 18080 端口冲突。
-	conflictService := ServiceVless
-	if spec.Protocol == ProtocolVless {
-		conflictService = ServiceVmess
-	}
-	for _, unit := range []string{"xray@" + conflictService, "xray"} {
-		active, _ := sshutil.RunTest(ctx, conn.Client, "systemctl is-active --quiet "+unit)
-		enabled, _ := sshutil.RunTest(ctx, conn.Client, "systemctl is-enabled --quiet "+unit)
-		if active || enabled {
-			logf.log("Stopping conflicting service %s", unit)
-			if _, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedCommand(endpoint.SSHUser, "systemctl disable --now "+unit), nil); err != nil {
-				return nil, fmt.Errorf("stop conflicting service %s failed: %w", unit, err)
-			}
-			res.StoppedConflicts = append(res.StoppedConflicts, unit)
-		}
-	}
-
-	hasXray, _ := sshutil.RunTest(ctx, conn.Client, "/usr/bin/test -x "+XrayBinaryPath)
-	if !hasXray {
+	if !pre.HasXray {
 		logf.log("Installing xray on remote host")
 		if err := ensureBasePackages(ctx, conn.Client, endpoint); err != nil {
 			return nil, err
@@ -298,32 +293,263 @@ func (SSHClient) ApplyNode(ctx context.Context, identity sshutil.Identity, endpo
 	}
 
 	if spec.Protocol == ProtocolVmess {
-		restartedNginx, err := ensureVmessTLSAndNginx(ctx, conn.Client, endpoint, spec, logf)
-		if err != nil {
-			return nil, err
+		if spec.TLSMode == TLSModeXray {
+			if !pre.HasCert {
+				if spec.ACMEEmail == "" {
+					return nil, fmt.Errorf("TLS certificate %s/%s.pem is missing; provide acme_email to issue one automatically", CertDir, spec.Domain)
+				}
+				if err := issueCertStandalone(ctx, conn.Client, endpoint, spec.ACMEEmail, spec.Domain, logf); err != nil {
+					return nil, err
+				}
+			}
+		} else {
+			if !pre.HasNginx {
+				logf.log("Installing nginx on remote host")
+				if _, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedShell(endpoint.SSHUser, "export DEBIAN_FRONTEND=noninteractive && apt-get update -qq && apt-get install -y -qq nginx"), nil); err != nil {
+					return nil, fmt.Errorf("install nginx failed: %w", err)
+				}
+			}
+			if !pre.HasCert {
+				if spec.ACMEEmail == "" {
+					return nil, fmt.Errorf("TLS certificate %s/%s.pem is missing; provide acme_email to issue one automatically", CertDir, spec.Domain)
+				}
+				if err := issueCertNginx(ctx, conn.Client, endpoint, spec.ACMEEmail, spec.Domain, logf); err != nil {
+					return nil, err
+				}
+			}
 		}
-		res.RestartedNginx = restartedNginx
 	}
 
-	if err := ensureFirewallAndBBR(ctx, conn.Client, endpoint, spec, logf); err != nil {
-		logf.log("Firewall/BBR setup warning: %v", err)
+	logf.log("Applying configuration and restarting xray@%s", res.ServiceName)
+	commitScript := buildApplyCommitScript(spec, configBytes, nginxConf, res.ConfigPath)
+	if _, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedShell(endpoint.SSHUser, commitScript), nil); err != nil {
+		return nil, fmt.Errorf("apply remote config failed: %w", err)
 	}
-
-	logf.log("Writing and validating %s", res.ConfigPath)
-	if err := writeValidatedXrayConfig(ctx, conn.Client, endpoint, res.ConfigPath, configBytes); err != nil {
-		return nil, err
-	}
-
-	unit := "xray@" + res.ServiceName
-	logf.log("Enabling and restarting %s", unit)
-	if _, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedShell(endpoint.SSHUser, fmt.Sprintf("systemctl daemon-reload && systemctl enable %s && systemctl restart %s", unit, unit)), nil); err != nil {
-		return nil, fmt.Errorf("restart %s failed: %w", unit, err)
-	}
+	res.RestartedNginx = spec.Protocol == ProtocolVmess && spec.TLSMode != TLSModeXray
 	res.RestartedXray = true
 	return res, nil
 }
 
-// AddClient 通过 HandlerService 热添加单个客户端，并同步持久化到远端 JSON 配置文件。
+type applyPreflightState struct {
+	DisabledTimers   []string
+	StoppedConflicts []string
+	HasXray          bool
+	HasNginx         bool
+	HasCert          bool
+}
+
+func wrapPrivilegedProbe(sshUser, body string) string {
+	var b strings.Builder
+	b.WriteString("set +e\n")
+	if sshUser != "root" && sshUser != "" {
+		b.WriteString(`if ! sudo -n /bin/true 2>/dev/null; then
+  echo "__PSW_NO_SUDO__"
+  exit 0
+fi
+echo "__PSW_SUDO_OK__"
+exec sudo -n sh -s <<'PSW_PRIV_EOF'
+`)
+		b.WriteString(body)
+		b.WriteString("PSW_PRIV_EOF\n")
+	} else {
+		b.WriteString("echo \"__PSW_SUDO_OK__\"\n")
+		b.WriteString(body)
+	}
+	return b.String()
+}
+
+func buildApplyPreflightScript(spec NodeSpec, sshUser string) string {
+	conflictService := ServiceVless
+	if spec.Protocol == ProtocolVless {
+		conflictService = ServiceVmess
+	}
+	var body strings.Builder
+	fmt.Fprintf(&body, `set -e
+for unit in %s; do
+  if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit"; then
+    systemctl disable --now "$unit" >/dev/null 2>&1
+    echo "DISABLED_TIMER=${unit}"
+  fi
+done
+for unit in %s xray; do
+  if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit"; then
+    systemctl disable --now "$unit" >/dev/null 2>&1
+    echo "STOPPED_CONFLICT=${unit}"
+  fi
+done
+if [ -x %s ]; then
+  echo "HAS_XRAY=1"
+else
+  echo "HAS_XRAY=0"
+fi
+`, strings.Join(legacyTrafficUnits, " "), sshutil.ShellQuote("xray@"+conflictService), XrayBinaryPath)
+
+	if spec.Protocol == ProtocolVmess {
+		certPem := sshutil.ShellQuote(fmt.Sprintf("%s/%s.pem", CertDir, spec.Domain))
+		certKey := sshutil.ShellQuote(fmt.Sprintf("%s/%s.key", CertDir, spec.Domain))
+		fmt.Fprintf(&body, `if /usr/bin/test -s %s && /usr/bin/test -s %s; then
+  echo "HAS_CERT=1"
+else
+  echo "HAS_CERT=0"
+fi
+if command -v nginx >/dev/null 2>&1; then
+  echo "HAS_NGINX=1"
+else
+  echo "HAS_NGINX=0"
+fi
+`, certPem, certKey)
+	}
+	return wrapPrivilegedProbe(sshUser, body.String())
+}
+
+func parseApplyPreflightOutput(raw string) (*applyPreflightState, error) {
+	state := &applyPreflightState{
+		DisabledTimers:   []string{},
+		StoppedConflicts: []string{},
+	}
+	sudoOK := false
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		if line == "__PSW_NO_SUDO__" {
+			return nil, errors.New("SSH user must be root or support passwordless sudo")
+		}
+		if line == "__PSW_SUDO_OK__" {
+			sudoOK = true
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "DISABLED_TIMER":
+			if val != "" {
+				state.DisabledTimers = append(state.DisabledTimers, val)
+			}
+		case "STOPPED_CONFLICT":
+			if val != "" {
+				state.StoppedConflicts = append(state.StoppedConflicts, val)
+			}
+		case "HAS_XRAY":
+			state.HasXray = val == "1"
+		case "HAS_NGINX":
+			state.HasNginx = val == "1"
+		case "HAS_CERT":
+			state.HasCert = val == "1"
+		}
+	}
+	if !sudoOK {
+		return nil, errors.New("SSH user must be root or support passwordless sudo")
+	}
+	return state, nil
+}
+
+func buildApplyCommitScript(spec NodeSpec, configBytes []byte, nginxConf, targetPath string) string {
+	var b strings.Builder
+	b.WriteString(`set -e
+TMP_XRAY=$(mktemp /tmp/psw-xray.XXXXXX.json)
+TMP_NGINX=""
+cleanup_apply_tmp() {
+  rm -f "$TMP_XRAY" ${TMP_NGINX:+"$TMP_NGINX"}
+}
+trap cleanup_apply_tmp EXIT
+`)
+	if nginxConf != "" {
+		confAvail := filepath.Join(NginxSitesAvailable, ServiceVmess+".conf")
+		confLink := filepath.Join(NginxSitesEnabled, ServiceVmess+".conf")
+		qAvail := sshutil.ShellQuote(confAvail)
+		qLink := sshutil.ShellQuote(confLink)
+		qDefault := sshutil.ShellQuote(filepath.Join(NginxSitesEnabled, "default"))
+		qDefaultAvail := sshutil.ShellQuote(filepath.Join(NginxSitesAvailable, "default"))
+		b.WriteString(fmt.Sprintf(`TMP_NGINX=$(mktemp /tmp/psw-nginx.XXXXXX.conf)
+chmod 644 "$TMP_NGINX"
+base64 -d > "$TMP_NGINX" <<'PSW_NGINX_B64'
+%s
+PSW_NGINX_B64
+mkdir -p /var/www/acme-challenge
+BAK=""
+if [ -f %s ]; then
+  BAK=%s.bak
+  cp -p %s "$BAK"
+fi
+HAD_DEFAULT=0
+if [ -L %s ] || [ -f %s ]; then
+  HAD_DEFAULT=1
+fi
+mv "$TMP_NGINX" %s
+ln -sf %s %s
+rm -f %s
+if ! nginx -t; then
+  if [ -n "$BAK" ] && [ -f "$BAK" ]; then
+    mv "$BAK" %s
+  else
+    rm -f %s %s
+  fi
+  if [ "$HAD_DEFAULT" = "1" ] && [ -f %s ]; then
+    ln -sf %s %s
+  fi
+  exit 1
+fi
+rm -f "$BAK"
+systemctl is-enabled --quiet nginx || systemctl enable nginx >/dev/null 2>&1
+{ systemctl reload nginx || systemctl restart nginx; }
+`,
+			base64.StdEncoding.EncodeToString([]byte(nginxConf)),
+			qAvail, qAvail, qAvail,
+			qDefault, qDefault,
+			qAvail, qAvail, qLink, qDefault,
+			qAvail, qAvail, qLink,
+			qDefaultAvail, qDefaultAvail, qDefault))
+	}
+
+	port := spec.Port
+	if port <= 0 {
+		port = 443
+	}
+	allow80 := ""
+	if spec.Protocol == ProtocolVmess {
+		allow80 = "ufw allow 80/tcp >/dev/null 2>&1 || true\n  "
+	}
+	serviceUnit := "xray@" + ServiceNameFor(spec.Protocol)
+	qTarget := sshutil.ShellQuote(targetPath)
+	b.WriteString(fmt.Sprintf(`if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+  SSHD_PORT=$(lsof -i -P -n 2>/dev/null | awk '/sshd.*LISTEN/{print $9}' | head -n1 | grep -oE '[0-9]+$' || true)
+  [ -n "$SSHD_PORT" ] && ufw allow "$SSHD_PORT/tcp" >/dev/null 2>&1 || true
+  %sufw allow %d/tcp >/dev/null 2>&1 || true
+fi
+if command -v sysctl >/dev/null 2>&1 && [ ! -f /etc/sysctl.d/99-init-bbr.conf ]; then
+  mkdir -p /etc/sysctl.d
+  printf "net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n" > /etc/sysctl.d/99-init-bbr.conf
+  sysctl --system >/dev/null 2>&1 || true
+fi
+mkdir -p %s
+chmod 600 "$TMP_XRAY"
+base64 -d > "$TMP_XRAY" <<'PSW_XRAY_B64'
+%s
+PSW_XRAY_B64
+%s run -test -config "$TMP_XRAY" >/dev/null
+[ ! -f %s ] || cp -p %s %s.bak
+mv "$TMP_XRAY" %s
+if ! systemctl is-enabled --quiet %s; then
+  systemctl daemon-reload
+  systemctl enable %s
+fi
+systemctl restart %s
+`,
+		allow80, port,
+		XrayConfigDir,
+		base64.StdEncoding.EncodeToString(configBytes),
+		XrayBinaryPath,
+		qTarget, qTarget, qTarget, qTarget,
+		sshutil.ShellQuote(serviceUnit),
+		sshutil.ShellQuote(serviceUnit),
+		sshutil.ShellQuote(serviceUnit)))
+	return b.String()
+}
+
+// AddClient 通过 HandlerService 热添加单个客户端，并同步持久化到远端 JSON 配置文件（单次 SSH 会话完成校验、落盘与热添加）。
 func (SSHClient) AddClient(ctx context.Context, identity sshutil.Identity, endpoint sshutil.Endpoint, spec NodeSpec, client ClientEntry) error {
 	patchBytes, err := RenderAddUserPatch(spec, client)
 	if err != nil {
@@ -341,29 +567,40 @@ func (SSHClient) AddClient(ctx context.Context, identity sshutil.Identity, endpo
 
 	serviceName := ServiceNameFor(spec.Protocol)
 	configPath := filepath.Join(XrayConfigDir, serviceName+".json")
-	if err := writeValidatedXrayConfig(ctx, conn.Client, endpoint, configPath, configBytes); err != nil {
-		return err
-	}
-	tmpPatch := randomTempFile(".adu", ".json")
-	defer func() {
-		cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_, _ = sshutil.RunCommand(cleanCtx, conn.Client, sshutil.PrivilegedCommand(endpoint.SSHUser, "rm -f "+tmpPatch), nil)
-	}()
-	if _, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedShell(endpoint.SSHUser, "umask 077 && cat > "+tmpPatch), strings.NewReader(string(patchBytes))); err != nil {
-		return err
-	}
-	aduCmd := fmt.Sprintf("%s api adu --server=127.0.0.1:%d --timeout=3 %s", XrayBinaryPath, spec.EffectiveAPIPort(), tmpPatch)
-	if _, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedCommand(endpoint.SSHUser, aduCmd), nil); err != nil {
-		// 热更新失败（如刚加完 HandlerService 尚未重启过）时回退为重启实例以立即生效。
-		if _, restartErr := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedCommand(endpoint.SSHUser, "systemctl restart xray@"+serviceName), nil); restartErr != nil {
-			return fmt.Errorf("adu failed (%v) and restart failed (%w)", err, restartErr)
-		}
+	qTarget := sshutil.ShellQuote(configPath)
+	script := fmt.Sprintf(`set -e
+TMP_XRAY=$(mktemp /tmp/psw-xray.XXXXXX.json)
+TMP_PATCH=$(mktemp /tmp/psw-adu.XXXXXX.json)
+trap 'rm -f "$TMP_XRAY" "$TMP_PATCH"' EXIT
+mkdir -p %s
+chmod 600 "$TMP_XRAY" "$TMP_PATCH"
+base64 -d > "$TMP_XRAY" <<'PSW_XRAY_B64'
+%s
+PSW_XRAY_B64
+%s run -test -config "$TMP_XRAY" >/dev/null
+[ ! -f %s ] || cp -p %s %s.bak
+mv "$TMP_XRAY" %s
+base64 -d > "$TMP_PATCH" <<'PSW_PATCH_B64'
+%s
+PSW_PATCH_B64
+if ! %s api adu --server=127.0.0.1:%d --timeout=3 "$TMP_PATCH" >/dev/null 2>&1; then
+  systemctl restart xray@%s
+fi
+`,
+		XrayConfigDir,
+		base64.StdEncoding.EncodeToString(configBytes),
+		XrayBinaryPath,
+		qTarget, qTarget, qTarget, qTarget,
+		base64.StdEncoding.EncodeToString(patchBytes),
+		XrayBinaryPath, spec.EffectiveAPIPort(), serviceName)
+
+	if _, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedShell(endpoint.SSHUser, script), nil); err != nil {
+		return fmt.Errorf("sync client %s failed: %w", client.Email, err)
 	}
 	return nil
 }
 
-// RemoveClient 通过 HandlerService 热移除单个客户端，并同步持久化到远端 JSON 配置文件。
+// RemoveClient 通过 HandlerService 热移除单个客户端，并同步持久化到远端 JSON 配置文件（单次 SSH 会话完成校验、落盘与热移除）。
 func (SSHClient) RemoveClient(ctx context.Context, identity sshutil.Identity, endpoint sshutil.Endpoint, spec NodeSpec, email string) error {
 	if email == "" || strings.HasPrefix(email, "-") {
 		return fmt.Errorf("invalid client email: %q", email)
@@ -380,15 +617,31 @@ func (SSHClient) RemoveClient(ctx context.Context, identity sshutil.Identity, en
 
 	serviceName := ServiceNameFor(spec.Protocol)
 	configPath := filepath.Join(XrayConfigDir, serviceName+".json")
-	if err := writeValidatedXrayConfig(ctx, conn.Client, endpoint, configPath, configBytes); err != nil {
-		return err
-	}
-	rmuCmd := fmt.Sprintf("%s api rmu --server=127.0.0.1:%d --timeout=3 -tag=%s %s",
-		XrayBinaryPath, spec.EffectiveAPIPort(), sshutil.ShellQuote(spec.EffectiveTag()), sshutil.ShellQuote(email))
-	if _, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedCommand(endpoint.SSHUser, rmuCmd), nil); err != nil {
-		if _, restartErr := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedCommand(endpoint.SSHUser, "systemctl restart xray@"+serviceName), nil); restartErr != nil {
-			return fmt.Errorf("rmu failed (%v) and restart failed (%w)", err, restartErr)
-		}
+	qTarget := sshutil.ShellQuote(configPath)
+	script := fmt.Sprintf(`set -e
+TMP_XRAY=$(mktemp /tmp/psw-xray.XXXXXX.json)
+trap 'rm -f "$TMP_XRAY"' EXIT
+mkdir -p %s
+chmod 600 "$TMP_XRAY"
+base64 -d > "$TMP_XRAY" <<'PSW_XRAY_B64'
+%s
+PSW_XRAY_B64
+%s run -test -config "$TMP_XRAY" >/dev/null
+[ ! -f %s ] || cp -p %s %s.bak
+mv "$TMP_XRAY" %s
+if ! %s api rmu --server=127.0.0.1:%d --timeout=3 -tag=%s %s >/dev/null 2>&1; then
+  systemctl restart xray@%s
+fi
+`,
+		XrayConfigDir,
+		base64.StdEncoding.EncodeToString(configBytes),
+		XrayBinaryPath,
+		qTarget, qTarget, qTarget, qTarget,
+		XrayBinaryPath, spec.EffectiveAPIPort(), sshutil.ShellQuote(spec.EffectiveTag()), sshutil.ShellQuote(email),
+		serviceName)
+
+	if _, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedShell(endpoint.SSHUser, script), nil); err != nil {
+		return fmt.Errorf("remove client %s failed: %w", email, err)
 	}
 	return nil
 }
@@ -422,131 +675,6 @@ for cmd in curl jq lsof socat; do
 done`
 	_, err := sshutil.RunCommand(ctx, client, sshutil.PrivilegedShell(endpoint.SSHUser, script), nil)
 	return err
-}
-
-func ensureFirewallAndBBR(ctx context.Context, client *ssh.Client, endpoint sshutil.Endpoint, spec NodeSpec, logf Logf) error {
-	port := spec.Port
-	if port <= 0 {
-		port = 443
-	}
-	allow80 := ""
-	if spec.Protocol == ProtocolVmess {
-		allow80 = "ufw allow 80/tcp >/dev/null 2>&1 || true\n"
-	}
-	script := fmt.Sprintf(`if command -v ufw >/dev/null 2>&1; then
-  SSHD_PORT=$(lsof -i -P -n 2>/dev/null | awk '/sshd.*LISTEN/{print $9}' | head -n1 | grep -oE '[0-9]+$' || true)
-  [ -n "$SSHD_PORT" ] && ufw allow "$SSHD_PORT/tcp" >/dev/null 2>&1 || true
-  %sufw allow %d/tcp >/dev/null 2>&1 || true
-fi
-if command -v sysctl >/dev/null 2>&1 && [ ! -f /etc/sysctl.d/99-init-bbr.conf ]; then
-  mkdir -p /etc/sysctl.d
-  printf "net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n" > /etc/sysctl.d/99-init-bbr.conf
-  sysctl --system >/dev/null 2>&1 || true
-fi`, allow80, port)
-	_, err := sshutil.RunCommand(ctx, client, sshutil.PrivilegedShell(endpoint.SSHUser, script), nil)
-	if err == nil {
-		logf.log("Verified firewall rules and BBR settings")
-	}
-	return err
-}
-
-func ensureVmessTLSAndNginx(ctx context.Context, client *ssh.Client, endpoint sshutil.Endpoint, spec NodeSpec, logf Logf) (bool, error) {
-	if spec.Domain == "" {
-		return false, errors.New("domain is required for vmess-websocket")
-	}
-	certPem := fmt.Sprintf("%s/%s.pem", CertDir, spec.Domain)
-	certKey := fmt.Sprintf("%s/%s.key", CertDir, spec.Domain)
-	hasCert, err := sshutil.RunTest(ctx, client, sshutil.PrivilegedCommand(endpoint.SSHUser, fmt.Sprintf("/usr/bin/test -s %s && /usr/bin/test -s %s", sshutil.ShellQuote(certPem), sshutil.ShellQuote(certKey))))
-	if err != nil {
-		return false, err
-	}
-
-	if spec.TLSMode == TLSModeXray {
-		if !hasCert {
-			if spec.ACMEEmail == "" {
-				return false, fmt.Errorf("TLS certificate %s is missing; provide acme_email to issue one automatically", certPem)
-			}
-			if err := issueCertStandalone(ctx, client, endpoint, spec.ACMEEmail, spec.Domain, logf); err != nil {
-				return false, err
-			}
-		}
-		return false, nil
-	}
-
-	// nginx reverse proxy mode
-	hasNginx, _ := sshutil.RunTest(ctx, client, "command -v nginx >/dev/null 2>&1")
-	if !hasNginx {
-		logf.log("Installing nginx on remote host")
-		if _, err := sshutil.RunCommand(ctx, client, sshutil.PrivilegedShell(endpoint.SSHUser, "export DEBIAN_FRONTEND=noninteractive && apt-get update -qq && apt-get install -y -qq nginx"), nil); err != nil {
-			return false, fmt.Errorf("install nginx failed: %w", err)
-		}
-	}
-	if !hasCert {
-		if spec.ACMEEmail == "" {
-			return false, fmt.Errorf("TLS certificate %s is missing; provide acme_email to issue one automatically", certPem)
-		}
-		if err := issueCertNginx(ctx, client, endpoint, spec.ACMEEmail, spec.Domain, logf); err != nil {
-			return false, err
-		}
-	}
-
-	confText, err := RenderNginxSiteConf(spec.Domain, spec.WSPath, spec.Port, spec.LocalPort)
-	if err != nil {
-		return false, err
-	}
-	confAvail := filepath.Join(NginxSitesAvailable, ServiceVmess+".conf")
-	confLink := filepath.Join(NginxSitesEnabled, ServiceVmess+".conf")
-	tmpConf := randomTempFile(".nginx", ".conf")
-	defer func() {
-		cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_, _ = sshutil.RunCommand(cleanCtx, client, sshutil.PrivilegedCommand(endpoint.SSHUser, "rm -f "+tmpConf), nil)
-	}()
-	if _, err := sshutil.RunCommand(ctx, client, sshutil.PrivilegedShell(endpoint.SSHUser, "umask 022 && cat > "+tmpConf), strings.NewReader(confText)); err != nil {
-		return false, err
-	}
-	qAvail := sshutil.ShellQuote(confAvail)
-	qLink := sshutil.ShellQuote(confLink)
-	qDefault := sshutil.ShellQuote(filepath.Join(NginxSitesEnabled, "default"))
-	qDefaultAvail := sshutil.ShellQuote(filepath.Join(NginxSitesAvailable, "default"))
-	applyNginx := fmt.Sprintf(`set -e
-mkdir -p /var/www/acme-challenge
-BAK=""
-if [ -f %s ]; then
-  BAK=%s.bak
-  cp -p %s "$BAK"
-fi
-HAD_DEFAULT=0
-if [ -L %s ] || [ -f %s ]; then
-  HAD_DEFAULT=1
-fi
-mv %s %s
-ln -sf %s %s
-rm -f %s
-if ! nginx -t; then
-  if [ -n "$BAK" ] && [ -f "$BAK" ]; then
-    mv "$BAK" %s
-  else
-    rm -f %s %s
-  fi
-  if [ "$HAD_DEFAULT" = "1" ] && [ -f %s ]; then
-    ln -sf %s %s
-  fi
-  exit 1
-fi
-rm -f "$BAK"
-systemctl enable nginx
-{ systemctl reload nginx || systemctl restart nginx; }`,
-		qAvail, qAvail, qAvail,
-		qDefault, qDefault,
-		tmpConf, qAvail, qAvail, qLink, qDefault,
-		qAvail, qAvail, qLink,
-		qDefaultAvail, qDefaultAvail, qDefault)
-	if _, err := sshutil.RunCommand(ctx, client, sshutil.PrivilegedShell(endpoint.SSHUser, applyNginx), nil); err != nil {
-		return false, fmt.Errorf("configure nginx failed: %w", err)
-	}
-	logf.log("Nginx reverse proxy configured for %s", spec.Domain)
-	return true, nil
 }
 
 func ensureAcmeInstalled(ctx context.Context, client *ssh.Client, endpoint sshutil.Endpoint, email string, logf Logf) error {
@@ -614,30 +742,6 @@ mkdir -p %s
 		hook, tempConf, qDom, CertDir, qDom, qKey, qPem)
 	_, err := sshutil.RunCommand(ctx, client, sshutil.PrivilegedShell(endpoint.SSHUser, script), nil)
 	return err
-}
-
-func writeValidatedXrayConfig(ctx context.Context, client *ssh.Client, endpoint sshutil.Endpoint, targetPath string, content []byte) error {
-	tmpPath := randomTempFile(".xray", ".json")
-	defer func() {
-		cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_, _ = sshutil.RunCommand(cleanCtx, client, sshutil.PrivilegedCommand(endpoint.SSHUser, "rm -f "+tmpPath), nil)
-	}()
-	if _, err := sshutil.RunCommand(ctx, client, sshutil.PrivilegedShell(endpoint.SSHUser, "mkdir -p "+XrayConfigDir+" && umask 077 && cat > "+tmpPath), strings.NewReader(string(content))); err != nil {
-		return fmt.Errorf("write temporary xray config: %w", err)
-	}
-	validateAndMove := fmt.Sprintf("%s run -test -config %s >/dev/null && ([ ! -f %s ] || cp %s %s.bak) && mv %s %s",
-		XrayBinaryPath, tmpPath, sshutil.ShellQuote(targetPath), sshutil.ShellQuote(targetPath), sshutil.ShellQuote(targetPath), tmpPath, sshutil.ShellQuote(targetPath))
-	if _, err := sshutil.RunCommand(ctx, client, sshutil.PrivilegedShell(endpoint.SSHUser, validateAndMove), nil); err != nil {
-		return fmt.Errorf("validate remote xray config failed: %w", err)
-	}
-	return nil
-}
-
-func randomTempFile(prefix, suffix string) string {
-	b := make([]byte, 8)
-	_, _ = rand.Read(b)
-	return "/tmp/psw-" + strings.TrimPrefix(prefix, ".") + "-" + hex.EncodeToString(b) + suffix
 }
 
 // ParseAPIPortFromListen 从 127.0.0.1:18080 提取端口。

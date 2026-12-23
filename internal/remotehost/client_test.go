@@ -193,3 +193,28 @@ func TestParseInspectOutputSingleProbe(t *testing.T) {
 	require.ErrorContains(t, err, "passwordless sudo")
 	require.False(t, noSudo.Sudo)
 }
+
+func TestBuildAndParseApplyScripts(t *testing.T) {
+	preOut := "__PSW_SUDO_OK__\nDISABLED_TIMER=xray-traffic-hourly.timer\nSTOPPED_CONFLICT=xray@vless-reality\nHAS_XRAY=1\nHAS_CERT=1\nHAS_NGINX=1\n"
+	state, err := parseApplyPreflightOutput(preOut)
+	require.NoError(t, err)
+	require.True(t, state.HasXray)
+	require.True(t, state.HasCert)
+	require.True(t, state.HasNginx)
+	require.Equal(t, []string{"xray-traffic-hourly.timer"}, state.DisabledTimers)
+	require.Equal(t, []string{"xray@vless-reality"}, state.StoppedConflicts)
+
+	_, err = parseApplyPreflightOutput("__PSW_NO_SUDO__\n")
+	require.ErrorContains(t, err, "passwordless sudo")
+
+	script := buildApplyCommitScript(NodeSpec{
+		Protocol:  ProtocolVmess,
+		Domain:    "node.example.com",
+		Port:      443,
+		LocalPort: 10086,
+		TLSMode:   TLSModeNginx,
+	}, []byte(`{"inbounds":[]}`), "server { listen 443 ssl http2; }", "/usr/local/etc/xray/vmess-websocket.json")
+	require.Contains(t, script, "nginx -t")
+	require.Contains(t, script, "xray run -test -config")
+	require.Contains(t, script, "systemctl is-enabled --quiet 'xray@vmess-websocket'")
+}
