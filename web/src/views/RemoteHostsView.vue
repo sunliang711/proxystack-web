@@ -478,7 +478,7 @@ const columns: DataTableColumns<RemoteHostView> = [
         h(NButton, { size: 'small', onClick: () => { clientsHost.value = row } }, () => '独立客户端'),
         h(NPopconfirm, { onPositiveClick: () => applyHost(row) }, {
           trigger: () => h(NButton, { size: 'small', type: !neverInspected && row.pending ? 'primary' : 'default', loading: applyingId.value === row.id || row.applying }, () => '应用'),
-          default: () => `通过 SSH 将配置写入 ${row.ssh_host} 并重启 ${row.service_name}，同时禁用旧 xray-traffic 定时器？`,
+          default: () => `通过 SSH 检查并同步配置到 ${row.ssh_host}（仅在配置变化或服务未运行时写入并重启 ${row.service_name}，并禁用旧 xray-traffic 定时器），继续？`,
         }),
         h(NButton, { size: 'small', onClick: () => openEdit(row) }, () => '编辑'),
         h(NPopconfirm, { onPositiveClick: () => removeHost(row) }, {
@@ -678,6 +678,10 @@ const columns: DataTableColumns<RemoteHostView> = [
         </NCard>
 
         <NCard size="small" title="托管用户与直连订阅">
+          <NAlert type="info" :bordered="false" style="margin-bottom: 12px">
+            开启下方「加入直连订阅」后，会向所选「托管用户」下发直连该远端主机的订阅节点；虽然流量不经过本机 Stack，但面板会从远端 Xray 采集流量并<b>计入对应用户的个人用量，受限额、到期和停用联动管控</b>（与 Stack「上游 → 直连上游订阅」不同：Stack 那边只下发外部节点且<b>不统计流量</b>）。
+            若该远端主机仅用于给本机 Stack 做中转上游且已有「独立客户端」可用，可保持关闭直连订阅，无需添加托管用户。
+          </NAlert>
           <NFormItem label="托管用户" v-bind="f('users', '与 Stack 共用同一套面板用户及流量停用策略')">
             <UserMultiPicker
               v-model:value="selectedUsers"

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, h, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import YAML from 'yaml'
 import {
   NAlert, NButton, NCard, NCascader, NCollapse, NCollapseItem, NDataTable, NDrawer, NDrawerContent, NForm, NFormItem, NInput, NInputNumber,
@@ -42,7 +43,7 @@ const directSuffix = computed({
   set: (value: string) => { props.stack.direct_suffix = value },
 })
 const directNameExample = computed(() => `${props.stack.name} vmess${directSourceCount.value > 1 ? ' · 上游名' : ''}${directSuffix.value || ' [DRT]'}`)
-const externalCount = computed(() => props.stack.mihomo.upstreams.filter((upstream) => upstream.enabled !== false && (upstream.type === 'raw' || upstream.type === 'remote-host')).length)
+const externalCount = computed(() => props.stack.mihomo.upstreams.filter((upstream) => upstream.enabled !== false && upstream.type === 'raw').length)
 const providerDirectCount = computed(() => (props.stack.mihomo.providers ?? []).reduce((sum, provider) => sum + (provider.direct_nodes?.length ?? 0), 0))
 const directSourceCount = computed(() => externalCount.value + providerDirectCount.value)
 
@@ -468,12 +469,13 @@ const f = (path: string, hint?: string) => fieldState(props.errors, `${prefix.va
         </NForm>
         <NText depth="3">命名示例：<NText code style="white-space: pre-wrap">{{ directNameExample }}</NText></NText>
         <NText depth="3" style="display: block; margin-top: 8px">
-          保留原订阅节点，为授权用户额外提供 {{ externalCount }} 个外部上游{{ providerDirectCount ? `和 ${providerDirectCount} 个订阅勾选节点` : '' }}的直连节点，名称追加上述后缀；多个直连节点会同时标注上游名或订阅节点名。
-          不包含引用其他 Stack 入站的上游，无需加入入站用户列表。保存后即可预览，发布订阅包后下发，无需应用运行配置。
+          保留原订阅节点，为授权用户额外提供 {{ externalCount }} 个外部节点{{ providerDirectCount ? `和 ${providerDirectCount} 个订阅勾选节点` : '' }}的直连节点，名称追加上述后缀；多个直连节点会同时标注上游名或订阅节点名。
+          仅作用于「外部节点」和订阅勾选节点，不包含「引用其他 Stack 入站」和「远端主机节点」。保存后即可预览，发布订阅包后下发，无需应用运行配置。
           各订阅格式沿用现有协议转换能力，Surge 不支持的节点会被跳过。
         </NText>
-        <NAlert v-if="directUsers.length" type="info" :show-icon="false" style="margin-top: 12px">
-          直连会向授权用户下发上游连接凭据，流量不经过本机，无法计入本机用量统计或由本机限额阻断。取消授权并发布后停止下发，已下载配置需在上游更换凭据才能失效。
+        <NAlert type="info" :show-icon="false" style="margin-top: 12px">
+          此处直连会向授权用户下发外部上游凭据，流量不经过本机，<b>无法计入流量统计或由本机限额阻断</b>（取消授权并发布后停止下发，已下载配置需在上游更换凭据才能失效）。
+          如需给用户下发<b>远端主机</b>的直连节点并<b>统计远端流量、参与用户限额与停用联动</b>，请前往「<RouterLink :to="{ name: 'remote-hosts' }">远端主机</RouterLink> → 编辑 → 托管用户与直连订阅」中配置。
         </NAlert>
         <DirectOverrides :stack="stack" :errors="errors" />
       </NCollapseItem>

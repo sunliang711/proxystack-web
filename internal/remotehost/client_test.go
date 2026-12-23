@@ -215,6 +215,19 @@ func TestBuildAndParseApplyScripts(t *testing.T) {
 		TLSMode:   TLSModeNginx,
 	}, []byte(`{"inbounds":[]}`), "server { listen 443 ssl http2; }", "/usr/local/etc/xray/vmess-websocket.json")
 	require.Contains(t, script, "nginx -t")
+	require.Contains(t, script, "cmp -s \"$TMP_NGINX\"")
 	require.Contains(t, script, "xray run -test -config")
+	require.Contains(t, script, "cmp -s \"$TMP_XRAY\"")
 	require.Contains(t, script, "systemctl is-enabled --quiet 'xray@vmess-websocket'")
+	require.Contains(t, script, "systemctl is-active --quiet 'xray@vmess-websocket'")
+	require.Contains(t, script, "RESTARTED_XRAY=0")
+	require.Contains(t, script, "RESTARTED_NGINX=0")
+
+	restartedNginx, restartedXray := parseApplyCommitOutput("RESTARTED_NGINX=0\nRESTARTED_XRAY=0\n")
+	require.False(t, restartedNginx)
+	require.False(t, restartedXray)
+
+	restartedNginx, restartedXray = parseApplyCommitOutput("nginx: ok\nRESTARTED_NGINX=1\nRESTARTED_XRAY=1\n")
+	require.True(t, restartedNginx)
+	require.True(t, restartedXray)
 }

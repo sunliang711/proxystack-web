@@ -320,13 +320,16 @@ func (SSHClient) ApplyNode(ctx context.Context, identity sshutil.Identity, endpo
 		}
 	}
 
-	logf.log("Applying configuration and restarting xray@%s", res.ServiceName)
+	logf.log("Checking and applying configuration for xray@%s", res.ServiceName)
 	commitScript := buildApplyCommitScript(spec, configBytes, nginxConf, res.ConfigPath)
-	if _, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedShell(endpoint.SSHUser, commitScript), nil); err != nil {
+	out, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedShell(endpoint.SSHUser, commitScript), nil)
+	if err != nil {
 		return nil, fmt.Errorf("apply remote config failed: %w", err)
 	}
-	res.RestartedNginx = spec.Protocol == ProtocolVmess && spec.TLSMode != TLSModeXray
-	res.RestartedXray = true
+	res.RestartedNginx, res.RestartedXray = parseApplyCommitOutput(string(out))
+	if !res.RestartedXray && !res.RestartedNginx {
+		logf.log("Remote configuration and services are already up to date; no restart needed")
+	}
 	return res, nil
 }
 
@@ -469,34 +472,50 @@ base64 -d > "$TMP_NGINX" <<'PSW_NGINX_B64'
 %s
 PSW_NGINX_B64
 mkdir -p /var/www/acme-challenge
-BAK=""
-if [ -f %s ]; then
-  BAK=%s.bak
-  cp -p %s "$BAK"
+NGINX_CHANGED=0
+if [ ! -f %s ] || ! cmp -s "$TMP_NGINX" %s || [ ! -L %s ] || [ "$(readlink %s 2>/dev/null || true)" != %s ] || [ -e %s ] || [ -L %s ]; then
+  NGINX_CHANGED=1
 fi
-HAD_DEFAULT=0
-if [ -L %s ] || [ -f %s ]; then
-  HAD_DEFAULT=1
-fi
-mv "$TMP_NGINX" %s
-ln -sf %s %s
-rm -f %s
-if ! nginx -t; then
-  if [ -n "$BAK" ] && [ -f "$BAK" ]; then
-    mv "$BAK" %s
+if [ "$NGINX_CHANGED" = "1" ]; then
+  BAK=""
+  if [ -f %s ]; then
+    BAK=%s.bak
+    cp -p %s "$BAK"
+  fi
+  HAD_DEFAULT=0
+  if [ -L %s ] || [ -f %s ]; then
+    HAD_DEFAULT=1
+  fi
+  mv "$TMP_NGINX" %s
+  ln -sf %s %s
+  rm -f %s
+  if ! nginx -t; then
+    if [ -n "$BAK" ] && [ -f "$BAK" ]; then
+      mv "$BAK" %s
+    else
+      rm -f %s %s
+    fi
+    if [ "$HAD_DEFAULT" = "1" ] && [ -f %s ]; then
+      ln -sf %s %s
+    fi
+    exit 1
+  fi
+  rm -f "$BAK"
+  systemctl is-enabled --quiet nginx || systemctl enable nginx >/dev/null 2>&1
+  { systemctl reload nginx || systemctl restart nginx; }
+  echo "RESTARTED_NGINX=1"
+else
+  systemctl is-enabled --quiet nginx || systemctl enable nginx >/dev/null 2>&1
+  if ! systemctl is-active --quiet nginx; then
+    systemctl start nginx
+    echo "RESTARTED_NGINX=1"
   else
-    rm -f %s %s
+    echo "RESTARTED_NGINX=0"
   fi
-  if [ "$HAD_DEFAULT" = "1" ] && [ -f %s ]; then
-    ln -sf %s %s
-  fi
-  exit 1
 fi
-rm -f "$BAK"
-systemctl is-enabled --quiet nginx || systemctl enable nginx >/dev/null 2>&1
-{ systemctl reload nginx || systemctl restart nginx; }
 `,
 			base64.StdEncoding.EncodeToString([]byte(nginxConf)),
+			qAvail, qAvail, qLink, qLink, qAvail, qDefault, qDefault,
 			qAvail, qAvail, qAvail,
 			qDefault, qDefault,
 			qAvail, qAvail, qLink, qDefault,
@@ -514,6 +533,7 @@ systemctl is-enabled --quiet nginx || systemctl enable nginx >/dev/null 2>&1
 	}
 	serviceUnit := "xray@" + ServiceNameFor(spec.Protocol)
 	qTarget := sshutil.ShellQuote(targetPath)
+	qUnit := sshutil.ShellQuote(serviceUnit)
 	b.WriteString(fmt.Sprintf(`if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
   SSHD_PORT=$(lsof -i -P -n 2>/dev/null | awk '/sshd.*LISTEN/{print $9}' | head -n1 | grep -oE '[0-9]+$' || true)
   [ -n "$SSHD_PORT" ] && ufw allow "$SSHD_PORT/tcp" >/dev/null 2>&1 || true
@@ -530,23 +550,57 @@ base64 -d > "$TMP_XRAY" <<'PSW_XRAY_B64'
 %s
 PSW_XRAY_B64
 %s run -test -config "$TMP_XRAY" >/dev/null
-[ ! -f %s ] || cp -p %s %s.bak
-mv "$TMP_XRAY" %s
-if ! systemctl is-enabled --quiet %s; then
-  systemctl daemon-reload
-  systemctl enable %s
+XRAY_CHANGED=0
+if [ ! -f %s ] || ! cmp -s "$TMP_XRAY" %s; then
+  XRAY_CHANGED=1
 fi
-systemctl restart %s
+if [ "$XRAY_CHANGED" = "1" ]; then
+  [ ! -f %s ] || cp -p %s %s.bak
+  mv "$TMP_XRAY" %s
+  if ! systemctl is-enabled --quiet %s; then
+    systemctl daemon-reload
+    systemctl enable %s
+  fi
+  systemctl restart %s
+  echo "RESTARTED_XRAY=1"
+else
+  if ! systemctl is-enabled --quiet %s; then
+    systemctl daemon-reload
+    systemctl enable %s
+  fi
+  if ! systemctl is-active --quiet %s; then
+    systemctl start %s
+    echo "RESTARTED_XRAY=1"
+  else
+    echo "RESTARTED_XRAY=0"
+  fi
+fi
 `,
 		allow80, port,
 		XrayConfigDir,
 		base64.StdEncoding.EncodeToString(configBytes),
 		XrayBinaryPath,
+		qTarget, qTarget,
 		qTarget, qTarget, qTarget, qTarget,
-		sshutil.ShellQuote(serviceUnit),
-		sshutil.ShellQuote(serviceUnit),
-		sshutil.ShellQuote(serviceUnit)))
+		qUnit, qUnit, qUnit,
+		qUnit, qUnit, qUnit, qUnit))
 	return b.String()
+}
+
+func parseApplyCommitOutput(raw string) (restartedNginx, restartedXray bool) {
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		key, val, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "RESTARTED_NGINX":
+			restartedNginx = val == "1"
+		case "RESTARTED_XRAY":
+			restartedXray = val == "1"
+		}
+	}
+	return restartedNginx, restartedXray
 }
 
 // AddClient 通过 HandlerService 热添加单个客户端，并同步持久化到远端 JSON 配置文件（单次 SSH 会话完成校验、落盘与热添加）。
@@ -578,8 +632,10 @@ base64 -d > "$TMP_XRAY" <<'PSW_XRAY_B64'
 %s
 PSW_XRAY_B64
 %s run -test -config "$TMP_XRAY" >/dev/null
-[ ! -f %s ] || cp -p %s %s.bak
-mv "$TMP_XRAY" %s
+if [ ! -f %s ] || ! cmp -s "$TMP_XRAY" %s; then
+  [ ! -f %s ] || cp -p %s %s.bak
+  mv "$TMP_XRAY" %s
+fi
 base64 -d > "$TMP_PATCH" <<'PSW_PATCH_B64'
 %s
 PSW_PATCH_B64
@@ -590,6 +646,7 @@ fi
 		XrayConfigDir,
 		base64.StdEncoding.EncodeToString(configBytes),
 		XrayBinaryPath,
+		qTarget, qTarget,
 		qTarget, qTarget, qTarget, qTarget,
 		base64.StdEncoding.EncodeToString(patchBytes),
 		XrayBinaryPath, spec.EffectiveAPIPort(), serviceName)
@@ -627,8 +684,10 @@ base64 -d > "$TMP_XRAY" <<'PSW_XRAY_B64'
 %s
 PSW_XRAY_B64
 %s run -test -config "$TMP_XRAY" >/dev/null
-[ ! -f %s ] || cp -p %s %s.bak
-mv "$TMP_XRAY" %s
+if [ ! -f %s ] || ! cmp -s "$TMP_XRAY" %s; then
+  [ ! -f %s ] || cp -p %s %s.bak
+  mv "$TMP_XRAY" %s
+fi
 if ! %s api rmu --server=127.0.0.1:%d --timeout=3 -tag=%s %s >/dev/null 2>&1; then
   systemctl restart xray@%s
 fi
@@ -636,6 +695,7 @@ fi
 		XrayConfigDir,
 		base64.StdEncoding.EncodeToString(configBytes),
 		XrayBinaryPath,
+		qTarget, qTarget,
 		qTarget, qTarget, qTarget, qTarget,
 		XrayBinaryPath, spec.EffectiveAPIPort(), sshutil.ShellQuote(spec.EffectiveTag()), sshutil.ShellQuote(email),
 		serviceName)

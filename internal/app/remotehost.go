@@ -673,9 +673,16 @@ func (s *Service) ApplyRemoteHost(ctx context.Context, actor Actor, id int64) (i
 			defer s.releaseRemoteApply(id)
 			applyCtx, cancel := context.WithTimeout(ctx, remoteApplyTimeout)
 			defer cancel()
-			_, applyErr := s.RemoteHost.ApplyNode(applyCtx, sshutil.Identity{Seed: seed}, remoteEndpoint(host), spec, func(format string, args ...any) {
+			res, applyErr := s.RemoteHost.ApplyNode(applyCtx, sshutil.Identity{Seed: seed}, remoteEndpoint(host), spec, func(format string, args ...any) {
 				logf(format, args...)
 			})
+			if applyErr == nil && res != nil {
+				if !res.RestartedXray && !res.RestartedNginx {
+					logf("远端节点配置与服务状态已一致，无需变更或重启")
+				} else {
+					logf("远端节点应用完成（重启 Xray=%t，重载 Nginx=%t）", res.RestartedXray, res.RestartedNginx)
+				}
+			}
 			errText := ""
 			savedHash := hash
 			if applyErr != nil {

@@ -97,6 +97,16 @@ async function showConfig(client: RemoteHostClient) {
   configModal.value = res.data
 }
 
+function downloadText(filename: string, content: string) {
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
 const rows = computed(() => props.host?.clients ?? [])
 
 const columns: DataTableColumns<RemoteHostClient> = [
@@ -117,9 +127,9 @@ const columns: DataTableColumns<RemoteHostClient> = [
   {
     title: '操作',
     key: 'actions',
-    width: 240,
+    width: 280,
     render: (row) => h(NSpace, { size: 4, wrap: false }, () => [
-      h(NButton, { size: 'small', loading: loadingConfigId.value === row.id, onClick: () => showConfig(row) }, () => '配置'),
+      h(NButton, { size: 'small', loading: loadingConfigId.value === row.id, onClick: () => showConfig(row) }, () => '下载独立配置'),
       h(NButton, { size: 'small', onClick: () => toggleEnabled(row) }, () => (row.enabled ? '禁用' : '启用')),
       h(NButton, { size: 'small', onClick: () => openEdit(row) }, () => '编辑'),
       h(NPopconfirm, { onPositiveClick: () => removeClient(row) }, {
@@ -145,7 +155,7 @@ const columns: DataTableColumns<RemoteHostClient> = [
           <NButton type="primary" size="small" :loading="busy" @click="openAdd">新增独立客户端</NButton>
         </NSpace>
 
-        <NDataTable :columns="columns" :data="rows" :loading="busy" size="small" :scroll-x="680">
+        <NDataTable :columns="columns" :data="rows" :loading="busy" size="small" :scroll-x="720">
           <template #empty>
             <NEmpty description="暂无独立客户端，可点击上方按钮新增或从存量实例接管" />
           </template>
@@ -180,16 +190,26 @@ const columns: DataTableColumns<RemoteHostClient> = [
     </template>
   </NModal>
 
-  <NModal :show="!!configModal" preset="card" :title="`连接配置：${configModal?.email ?? ''}`" style="width: 680px; max-width: calc(100vw - 32px)" @update:show="(v) => !v && (configModal = null)">
+  <NModal :show="!!configModal" preset="card" :title="`独立配置：${configModal?.email ?? ''}`" style="width: 680px; max-width: calc(100vw - 32px)" @update:show="(v) => !v && (configModal = null)">
     <NTabs v-if="configModal" type="line" animated>
       <NTabPane name="uri" tab="分享链接">
         <CopyableCode label="Share URI" :value="configModal.share_uri" />
       </NTabPane>
       <NTabPane name="clash" tab="Clash YAML">
-        <CopyableCode label="Mihomo / Clash Proxy" :value="configModal.clash_yaml" />
+        <NSpace vertical :size="10">
+          <NSpace justify="end">
+            <NButton size="small" @click="downloadText(`${host?.name ?? 'remote'}-${configModal.email}.yaml`, configModal.clash_yaml)">下载 YAML</NButton>
+          </NSpace>
+          <CopyableCode label="Mihomo / Clash Proxy" :value="configModal.clash_yaml" />
+        </NSpace>
       </NTabPane>
       <NTabPane name="shadowrocket" tab="Shadowrocket">
-        <CopyableCode label="Shadowrocket JSON" :value="configModal.shadowrocket" />
+        <NSpace vertical :size="10">
+          <NSpace justify="end">
+            <NButton size="small" @click="downloadText(`${host?.name ?? 'remote'}-${configModal.email}-shadowrocket.json`, configModal.shadowrocket)">下载 JSON</NButton>
+          </NSpace>
+          <CopyableCode label="Shadowrocket JSON" :value="configModal.shadowrocket" />
+        </NSpace>
       </NTabPane>
     </NTabs>
   </NModal>
