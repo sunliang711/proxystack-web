@@ -1,12 +1,15 @@
 package remotehost
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"proxystack-web/internal/domain"
+	"proxystack-web/internal/sshutil"
 )
 
 func TestRenderXrayJSONIncludesHandlerServiceAndInboundTag(t *testing.T) {
@@ -139,4 +142,54 @@ func TestVlessListenModesAndNginxConfValidation(t *testing.T) {
 
 	_, err = RenderNginxSiteConf("node.example.com", "/ws { return 200; } #", 443, 10086)
 	require.Error(t, err)
+}
+
+func TestParseInspectOutputSingleProbe(t *testing.T) {
+	priv, pub, err := domain.GenerateRealityKeyPair()
+	require.NoError(t, err)
+	rawCfg, err := RenderXrayJSON(NodeSpec{
+		Protocol:           ProtocolVless,
+		Server:             "203.0.113.5",
+		Port:               443,
+		ListenMode:         ListenModeDual,
+		RealityDest:        "www.microsoft.com:443",
+		RealityServerNames: []string{"www.microsoft.com"},
+		RealityPrivateKey:  priv,
+		RealityPublicKey:   pub,
+		RealityShortIDs:    []string{"abcd1234"},
+		Clients:            []ClientEntry{{UUID: "11111111-1111-4111-8111-111111111111", Email: "kefu"}},
+	})
+	require.NoError(t, err)
+
+	output := "" +
+		"OS=linux\n" +
+		"ARCH=x86_64\n" +
+		"__PSW_SUDO_OK__\n" +
+		"PUBLIC_IPV4=203.0.113.5\n" +
+		"XRAY_INSTALLED=1\n" +
+		"XRAY_VERSION=Xray 26.3.27\n" +
+		"NGINX_INSTALLED=1\n" +
+		"NGINX_ACTIVE=1\n" +
+		"TIMER=xray-traffic-hourly.timer\n" +
+		"CONFIG=vless-reality|/usr/local/etc/xray/vless-reality.json|1|1|" + base64.StdEncoding.EncodeToString(rawCfg) + "\n"
+
+	res := &InspectResult{Stages: []sshutil.Stage{}, LegacyTrafficTimers: []string{}, Instances: []DiscoveredInstance{}}
+	require.NoError(t, parseInspectOutput(output, res, time.Now()))
+	require.Equal(t, "linux", res.OS)
+	require.Equal(t, "x86_64", res.Arch)
+	require.True(t, res.Sudo)
+	require.Equal(t, "203.0.113.5", res.PublicIPv4)
+	require.True(t, res.XrayInstalled)
+	require.Equal(t, "Xray 26.3.27", res.XrayVersion)
+	require.True(t, res.NginxInstalled)
+	require.True(t, res.NginxActive)
+	require.Equal(t, []string{"xray-traffic-hourly.timer"}, res.LegacyTrafficTimers)
+	require.Len(t, res.Instances, 1)
+	require.Equal(t, ProtocolVless, res.Instances[0].Protocol)
+	require.True(t, res.Instances[0].Active)
+
+	noSudo := &InspectResult{Stages: []sshutil.Stage{}}
+	err = parseInspectOutput("OS=linux\nARCH=x86_64\n__PSW_NO_SUDO__\n", noSudo, time.Now())
+	require.ErrorContains(t, err, "passwordless sudo")
+	require.False(t, noSudo.Sudo)
 }

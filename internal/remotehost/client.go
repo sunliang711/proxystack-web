@@ -3,6 +3,7 @@ package remotehost
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -32,7 +33,7 @@ var legacyTrafficUnits = []string{
 // SSHClient 通过 SSH 管理远端 Ubuntu/Debian 主机上的 Xray 实例与流量采集。
 type SSHClient struct{}
 
-// Inspect 检测远端主机的系统、权限、Xray/Nginx 状态、存量实例和遗留 xray-traffic 定时器。
+// Inspect 通过单次 SSH 会话批量探测远端主机的系统、权限、Xray/Nginx 状态、存量实例和遗留 xray-traffic 定时器。
 func (SSHClient) Inspect(ctx context.Context, identity sshutil.Identity, endpoint sshutil.Endpoint) (*InspectResult, error) {
 	result := &InspectResult{
 		Stages:              []sshutil.Stage{},
@@ -45,80 +46,165 @@ func (SSHClient) Inspect(ctx context.Context, identity sshutil.Identity, endpoin
 	}
 	defer conn.Close()
 
-	osOut, err := sshutil.RunCommand(ctx, conn.Client, "uname -s", nil)
+	probeStarted := time.Now()
+	script := buildInspectProbeScript(endpoint.SSHUser)
+	out, _, err := sshutil.RunCommandStdout(ctx, conn.Client, "sh -s", strings.NewReader(script))
 	if err != nil {
-		return result, errors.New("remote OS detection failed")
+		result.Stages = append(result.Stages, sshutil.FailedStage("inspect", probeStarted, err.Error()))
+		return result, fmt.Errorf("remote inspect probe failed: %w", err)
 	}
-	result.OS = strings.ToLower(strings.TrimSpace(string(osOut)))
-	if result.OS != "linux" {
-		return result, errors.New("remote host must run Linux")
+	if err := parseInspectOutput(string(out), result, probeStarted); err != nil {
+		return result, err
 	}
-	archOut, err := sshutil.RunCommand(ctx, conn.Client, "uname -m", nil)
-	if err != nil {
-		return result, errors.New("remote architecture detection failed")
-	}
-	result.Arch = strings.TrimSpace(string(archOut))
+	result.Stages = append(result.Stages, sshutil.SucceededStage("inspect", probeStarted, "Remote inspection completed"))
+	return result, nil
+}
 
-	sudoStarted := time.Now()
-	if _, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedCommand(endpoint.SSHUser, "/bin/true"), nil); err != nil {
-		result.Stages = append(result.Stages, sshutil.FailedStage("privilege", sudoStarted, "SSH user is neither root nor passwordless sudo"))
-		return result, errors.New("SSH user must be root or support passwordless sudo")
-	}
-	result.Sudo = true
-	result.Stages = append(result.Stages, sshutil.SucceededStage("privilege", sudoStarted, "Privilege check passed"))
+func buildInspectProbeScript(sshUser string) string {
+	inner := fmt.Sprintf(`set +e
+PUB_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')
+case "$PUB_IP" in
+  ""|10.*|127.*|192.168.*|169.254.*|172.1[6-9].*|172.2[0-9].*|172.3[0-1].*|100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*)
+    PUB_IP=$(curl -4 -fsS --max-time 1 ifconfig.me 2>/dev/null || true)
+    ;;
+esac
+echo "PUBLIC_IPV4=${PUB_IP}"
+if [ -x %s ]; then
+  echo "XRAY_INSTALLED=1"
+  echo "XRAY_VERSION=$(%s version 2>/dev/null | head -n 1)"
+else
+  echo "XRAY_INSTALLED=0"
+fi
+if command -v nginx >/dev/null 2>&1; then
+  echo "NGINX_INSTALLED=1"
+  if systemctl is-active --quiet nginx; then
+    echo "NGINX_ACTIVE=1"
+  else
+    echo "NGINX_ACTIVE=0"
+  fi
+else
+  echo "NGINX_INSTALLED=0"
+  echo "NGINX_ACTIVE=0"
+fi
+for unit in %s; do
+  if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit"; then
+    echo "TIMER=${unit}"
+  fi
+done
+find %s -maxdepth 1 -type f -name '*.json' 2>/dev/null | LC_ALL=C sort | while IFS= read -r path; do
+  [ -z "$path" ] && continue
+  base=$(basename "$path")
+  name=${base%%.json}
+  case "$name" in ""|.*) continue ;; esac
+  unit="xray@${name}"
+  [ "$name" = "config" ] && unit="xray"
+  act=0
+  systemctl is-active --quiet "$unit" && act=1
+  ena=0
+  systemctl is-enabled --quiet "$unit" && ena=1
+  b64=$(base64 < "$path" 2>/dev/null | tr -d '\r\n')
+  [ -n "$b64" ] && echo "CONFIG=${name}|${path}|${act}|${ena}|${b64}"
+done
+`, XrayBinaryPath, XrayBinaryPath, strings.Join(legacyTrafficUnits, " "), XrayConfigDir)
 
-	if ipOut, err := sshutil.RunCommand(ctx, conn.Client, "curl -4 -fsS --max-time 4 ifconfig.me 2>/dev/null || true", nil); err == nil {
-		result.PublicIPv4 = strings.TrimSpace(string(ipOut))
+	var b strings.Builder
+	b.WriteString(`set +e
+PSW_OS=$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')
+PSW_ARCH=$(uname -m 2>/dev/null)
+echo "OS=${PSW_OS}"
+echo "ARCH=${PSW_ARCH}"
+if [ "$PSW_OS" != "linux" ]; then
+  exit 0
+fi
+`)
+	if sshUser != "root" && sshUser != "" {
+		b.WriteString(`if ! sudo -n /bin/true 2>/dev/null; then
+  echo "__PSW_NO_SUDO__"
+  exit 0
+fi
+echo "__PSW_SUDO_OK__"
+exec sudo -n sh -s <<'PSW_PRIV_EOF'
+`)
+		b.WriteString(inner)
+		b.WriteString("PSW_PRIV_EOF\n")
+	} else {
+		b.WriteString("echo \"__PSW_SUDO_OK__\"\n")
+		b.WriteString(inner)
 	}
+	return b.String()
+}
 
-	result.XrayInstalled, _ = sshutil.RunTest(ctx, conn.Client, "/usr/bin/test -x "+XrayBinaryPath)
-	if result.XrayInstalled {
-		if verOut, err := sshutil.RunCommand(ctx, conn.Client, XrayBinaryPath+" version | head -n 1", nil); err == nil {
-			result.XrayVersion = strings.TrimSpace(string(verOut))
+func parseInspectOutput(raw string, result *InspectResult, started time.Time) error {
+	sawOS := false
+	sudoOK := false
+	noSudo := false
+
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		if line == "" {
+			continue
 		}
-	}
-	result.NginxInstalled, _ = sshutil.RunTest(ctx, conn.Client, "command -v nginx >/dev/null 2>&1")
-	if result.NginxInstalled {
-		result.NginxActive, _ = sshutil.RunTest(ctx, conn.Client, "systemctl is-active --quiet nginx")
-	}
-
-	for _, unit := range legacyTrafficUnits {
-		active, _ := sshutil.RunTest(ctx, conn.Client, "systemctl is-active --quiet "+unit)
-		enabled, _ := sshutil.RunTest(ctx, conn.Client, "systemctl is-enabled --quiet "+unit)
-		if active || enabled {
-			result.LegacyTrafficTimers = append(result.LegacyTrafficTimers, unit)
+		if line == "__PSW_NO_SUDO__" {
+			noSudo = true
+			continue
 		}
-	}
-
-	filesOut, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedShell(endpoint.SSHUser, "find "+XrayConfigDir+" -maxdepth 1 -type f -name '*.json' 2>/dev/null | LC_ALL=C sort || true"), nil)
-	if err == nil {
-		for _, line := range strings.Split(strings.ReplaceAll(string(filesOut), "\r\n", "\n"), "\n") {
-			path := strings.TrimSpace(line)
-			if path == "" {
+		if line == "__PSW_SUDO_OK__" {
+			sudoOK = true
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "OS":
+			result.OS = strings.TrimSpace(val)
+			sawOS = result.OS != ""
+		case "ARCH":
+			result.Arch = strings.TrimSpace(val)
+		case "PUBLIC_IPV4":
+			result.PublicIPv4 = strings.TrimSpace(val)
+		case "XRAY_INSTALLED":
+			result.XrayInstalled = val == "1"
+		case "XRAY_VERSION":
+			result.XrayVersion = strings.TrimSpace(val)
+		case "NGINX_INSTALLED":
+			result.NginxInstalled = val == "1"
+		case "NGINX_ACTIVE":
+			result.NginxActive = val == "1"
+		case "TIMER":
+			if val != "" {
+				result.LegacyTrafficTimers = append(result.LegacyTrafficTimers, val)
+			}
+		case "CONFIG":
+			parts := strings.SplitN(val, "|", 5)
+			if len(parts) != 5 {
 				continue
 			}
-			base := filepath.Base(path)
-			name := strings.TrimSuffix(base, ".json")
-			if name == "" || strings.HasPrefix(name, ".") {
+			name, path, active, enabled := parts[0], parts[1], parts[2] == "1", parts[3] == "1"
+			decoded, err := base64.StdEncoding.DecodeString(parts[4])
+			if err != nil {
 				continue
 			}
-			content, _, readErr := sshutil.RunCommandStdout(ctx, conn.Client, sshutil.PrivilegedCommand(endpoint.SSHUser, "cat "+sshutil.ShellQuote(path)), nil)
-			if readErr != nil {
-				continue
-			}
-			unitName := "xray@" + name
-			if name == "config" {
-				unitName = "xray"
-			}
-			active, _ := sshutil.RunTest(ctx, conn.Client, "systemctl is-active --quiet "+unitName)
-			enabled, _ := sshutil.RunTest(ctx, conn.Client, "systemctl is-enabled --quiet "+unitName)
-			inst, parseErr := ParseRemoteXrayConfig(name, path, content, active, enabled, result.NginxActive)
+			inst, parseErr := ParseRemoteXrayConfig(name, path, decoded, active, enabled, result.NginxActive)
 			if parseErr == nil && inst != nil {
 				result.Instances = append(result.Instances, *inst)
 			}
 		}
 	}
-	return result, nil
+
+	if !sawOS {
+		return errors.New("remote OS detection failed")
+	}
+	if result.OS != "linux" {
+		return errors.New("remote host must run Linux")
+	}
+	if noSudo || !sudoOK {
+		result.Stages = append(result.Stages, sshutil.FailedStage("privilege", started, "SSH user is neither root nor passwordless sudo"))
+		return errors.New("SSH user must be root or support passwordless sudo")
+	}
+	result.Sudo = true
+	result.Stages = append(result.Stages, sshutil.SucceededStage("privilege", started, "Privilege check passed"))
+	return nil
 }
 
 // DisableLegacyTrafficTimers 停用并禁用远端主机原有的 xray-traffic 定时器和服务。
