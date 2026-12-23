@@ -2,6 +2,7 @@ import type { Component } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import {
   ArchiveOutline,
+  CloudOutline,
   CubeOutline,
   DocumentTextOutline,
   GitNetworkOutline,
@@ -40,7 +41,7 @@ export const navGroups: { key: string; label: string; items: NavItem[] }[] = [
     label: '代理',
     items: [
       { name: 'stacks', label: 'Stack', icon: LayersOutline },
-      { name: 'remote-hosts', label: '远端主机', icon: LayersOutline },
+      { name: 'remote-hosts', label: '远端主机', icon: CloudOutline },
       { name: 'users', label: '用户', icon: PeopleOutline },
     ],
   },

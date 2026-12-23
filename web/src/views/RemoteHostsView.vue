@@ -414,11 +414,16 @@ const columns: DataTableColumns<RemoteHostView> = [
     title: '协议',
     key: 'protocol',
     minWidth: 150,
-    render: (row) => h(NSpace, { vertical: true, size: 2 }, () => [
-      h(NTag, { size: 'small', type: row.protocol === 'vless' ? 'success' : 'info', bordered: false }, () =>
-        row.protocol === 'vless' ? 'VLESS-Reality' : `VMess WS (${row.tls_mode || 'nginx'})`),
-      row.domain ? h(NText, { depth: 3, style: 'font-size: 12px' }, () => row.domain) : null,
-    ]),
+    render: (row) => {
+      if (Date.parse(row.last_apply_at) <= 0 && !row.last_inspect?.os) {
+        return h(NTag, { size: 'small', bordered: false }, () => '未探测')
+      }
+      return h(NSpace, { vertical: true, size: 2 }, () => [
+        h(NTag, { size: 'small', type: row.protocol === 'vless' ? 'success' : 'info', bordered: false }, () =>
+          row.protocol === 'vless' ? 'VLESS-Reality' : `VMess WS (${row.tls_mode || 'nginx'})`),
+        row.domain ? h(NText, { depth: 3, style: 'font-size: 12px' }, () => row.domain) : null,
+      ])
+    },
   },
   {
     title: '用户与客户端',
