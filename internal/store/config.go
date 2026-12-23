@@ -77,12 +77,13 @@ func LoadDocument(ctx context.Context, q *dbq.Queries) (*configdoc.Document, err
 		return nil, err
 	}
 	doc := &configdoc.Document{
-		Schema:   configdoc.Schema,
-		Version:  configdoc.Version,
-		Secrets:  configdoc.SecretsPlain,
-		Settings: &settings,
-		Users:    []configdoc.User{},
-		Stacks:   []configdoc.Stack{},
+		Schema:      configdoc.Schema,
+		Version:     configdoc.Version,
+		Secrets:     configdoc.SecretsPlain,
+		Settings:    &settings,
+		Users:       []configdoc.User{},
+		Stacks:      []configdoc.Stack{},
+		RemoteHosts: []configdoc.RemoteHost{},
 	}
 
 	users, err := q.ListUsers(ctx)
@@ -189,8 +190,17 @@ func LoadDocument(ctx context.Context, q *dbq.Queries) (*configdoc.Document, err
 			AuthType: row.AuthType, AuthUsername: row.AuthUsername, AuthPassword: row.AuthPassword,
 			Users: []configdoc.UserRef{}, Server: row.Server, Remark: row.Remark,
 			DisplayTemplate: row.DisplayTemplate, Region: row.Region, Tag: row.Tag,
+			Flow: row.Flow, Security: row.Security, RealityDest: row.RealityDest,
+			RealityPrivateKey: row.RealityPrivateKey, RealityPublicKey: row.RealityPublicKey,
+			RealityFingerprint: row.RealityFingerprint,
 		}
 		if err := decodeColumn(row.WsHeaders, &inbound.WSHeaders); err != nil {
+			return nil, err
+		}
+		if err := decodeColumn(row.RealityServerNames, &inbound.RealityServerNames); err != nil {
+			return nil, err
+		}
+		if err := decodeColumn(row.RealityShortIds, &inbound.RealityShortIDs); err != nil {
 			return nil, err
 		}
 		inboundIndex[row.ID] = inboundPos{position, len(stack.Xray.Inbounds)}
@@ -233,6 +243,14 @@ func LoadDocument(ctx context.Context, q *dbq.Queries) (*configdoc.Document, err
 		}
 	}
 
+	if err := loadRemoteHosts(ctx, q, doc, userIndex, profileNames); err != nil {
+		return nil, err
+	}
+	remoteHostNames := map[int64]string{}
+	for _, host := range doc.RemoteHosts {
+		remoteHostNames[host.ID] = host.Name
+	}
+
 	upstreams, err := q.ListMihomoUpstreams(ctx)
 	if err != nil {
 		return nil, err
@@ -249,6 +267,14 @@ func LoadDocument(ctx context.Context, q *dbq.Queries) (*configdoc.Document, err
 			upstream.Stack = target.Name
 			upstream.Inbound = target.Xray.Inbounds[pos.inbound].Name
 		}
+		if row.RefRemoteHostID.Valid {
+			name, ok := remoteHostNames[row.RefRemoteHostID.Int64]
+			if !ok {
+				return nil, fmt.Errorf("upstream %d references a missing remote host", row.ID)
+			}
+			upstream.RemoteHost = name
+		}
+		upstream.RemoteClient = row.RefRemoteClientEmail
 		if row.RefUserID.Valid {
 			position, ok := userIndex[row.RefUserID.Int64]
 			if !ok {
@@ -462,10 +488,20 @@ func SaveDocument(ctx context.Context, q *dbq.Queries, doc *configdoc.Document) 
 		q.DeleteStackDirectUsers, q.DeleteStackDirectOverrides,
 		q.DeleteUserPausedStacks, q.DeleteManualNodes, q.DeleteMihomoUpstreams, q.DeleteMihomoGroups, q.DeleteMihomoListeners,
 		q.DeleteInboundUserRefs, q.DeleteInbounds, q.DeleteUserProfiles,
+		q.DeleteRemoteHostUsers, q.DeleteRemoteHostClients,
 	} {
 		if err := clear(ctx); err != nil {
 			return err
 		}
+	}
+	remoteHostIDs := make([]int64, 0, len(doc.RemoteHosts))
+	for _, host := range doc.RemoteHosts {
+		if host.ID != 0 {
+			remoteHostIDs = append(remoteHostIDs, host.ID)
+		}
+	}
+	if err := deleteExcept(ctx, remoteHostIDs, q.DeleteRemoteHostsExcept, q.DeleteAllRemoteHosts); err != nil {
+		return err
 	}
 	userIDs := make([]int64, 0, len(doc.Users))
 	for _, user := range doc.Users {
@@ -594,6 +630,14 @@ func SaveDocument(ctx context.Context, q *dbq.Queries, doc *configdoc.Document) 
 			if err != nil {
 				return err
 			}
+			serverNames, err := encodeColumn(inbound.RealityServerNames)
+			if err != nil {
+				return err
+			}
+			shortIDs, err := encodeColumn(inbound.RealityShortIDs)
+			if err != nil {
+				return err
+			}
 			inboundID, err := q.InsertInbound(ctx, dbq.InsertInboundParams{
 				NULLIF: inbound.ID, StackID: id, Position: int64(position), Name: inbound.Name,
 				Protocol: inbound.Protocol, Listen: inbound.Listen, Port: int64(inbound.Port), Sub: boolInt(inbound.Sub),
@@ -602,6 +646,10 @@ func SaveDocument(ctx context.Context, q *dbq.Queries, doc *configdoc.Document) 
 				AuthType: inbound.AuthType, AuthUsername: inbound.AuthUsername, AuthPassword: inbound.AuthPassword,
 				Server: inbound.Server, Remark: inbound.Remark, DisplayTemplate: inbound.DisplayTemplate,
 				Region: inbound.Region, Tag: inbound.Tag,
+				Flow: inbound.Flow, Security: inbound.Security, RealityDest: inbound.RealityDest,
+				RealityServerNames: serverNames, RealityPrivateKey: inbound.RealityPrivateKey,
+				RealityPublicKey: inbound.RealityPublicKey, RealityShortIds: shortIDs,
+				RealityFingerprint: inbound.RealityFingerprint,
 			})
 			if err != nil {
 				return fmt.Errorf("save inbound %s.%s: %w", stack.Name, inbound.Name, err)
@@ -661,6 +709,13 @@ func SaveDocument(ctx context.Context, q *dbq.Queries, doc *configdoc.Document) 
 			group.ID = groupID
 		}
 	}
+	if err := saveRemoteHosts(ctx, q, doc, userIDByName, profileIDs); err != nil {
+		return err
+	}
+	remoteHostIDByName := map[string]int64{}
+	for _, host := range doc.RemoteHosts {
+		remoteHostIDByName[host.Name] = host.ID
+	}
 	if err := saveSubscription(ctx, q, doc, userIDByName); err != nil {
 		return err
 	}
@@ -688,6 +743,8 @@ func SaveDocument(ctx context.Context, q *dbq.Queries, doc *configdoc.Document) 
 		for position := range stack.Mihomo.Upstreams {
 			upstream := &stack.Mihomo.Upstreams[position]
 			refInbound := sql.NullInt64{}
+			refRemoteHost := sql.NullInt64{}
+			refRemoteClient := ""
 			refUser, refProfile := sql.NullInt64{}, sql.NullInt64{}
 			rawConfig := ""
 			switch upstream.Type {
@@ -715,6 +772,30 @@ func SaveDocument(ctx context.Context, q *dbq.Queries, doc *configdoc.Document) 
 					}
 					refProfile = sql.NullInt64{Int64: profileID, Valid: true}
 				}
+			case "remote-host":
+				if upstream.Profile == configdoc.DefaultProfile {
+					upstream.Profile = ""
+				}
+				hostID, ok := remoteHostIDByName[upstream.RemoteHost]
+				if !ok {
+					return fmt.Errorf("upstream %s.%s references a missing remote host: %s", stack.Name, upstream.Name, upstream.RemoteHost)
+				}
+				refRemoteHost = sql.NullInt64{Int64: hostID, Valid: true}
+				refRemoteClient = upstream.RemoteClient
+				if upstream.User != "" {
+					userID, ok := userIDByName[upstream.User]
+					if !ok {
+						return fmt.Errorf("upstream %s.%s references a missing user", stack.Name, upstream.Name)
+					}
+					refUser = sql.NullInt64{Int64: userID, Valid: true}
+				}
+				if upstream.Profile != "" && upstream.Profile != configdoc.DefaultProfile {
+					profileID, ok := profileIDs[upstream.User+"\x00"+upstream.Profile]
+					if !ok {
+						return fmt.Errorf("upstream %s.%s references a missing profile", stack.Name, upstream.Name)
+					}
+					refProfile = sql.NullInt64{Int64: profileID, Valid: true}
+				}
 			case "raw":
 				data, err := upstream.Config.MarshalJSON()
 				if err != nil {
@@ -726,6 +807,7 @@ func SaveDocument(ctx context.Context, q *dbq.Queries, doc *configdoc.Document) 
 				NULLIF: upstream.ID, StackID: stack.ID, Position: int64(position), Enabled: boolInt(upstream.IsEnabled()), Name: upstream.Name,
 				Type: upstream.Type, RefInboundID: refInbound, RawConfig: rawConfig,
 				RefUserID: refUser, RefProfileID: refProfile,
+				RefRemoteHostID: refRemoteHost, RefRemoteClientEmail: refRemoteClient,
 			})
 			if err != nil {
 				return err
@@ -746,6 +828,151 @@ func saveTrafficNames(ctx context.Context, q *dbq.Queries, doc *configdoc.Docume
 	for _, stack := range doc.Stacks {
 		if err := q.UpsertTrafficName(ctx, dbq.UpsertTrafficNameParams{Kind: "stack", ID: stack.ID, Name: stack.Name, Role: stack.Role}); err != nil {
 			return err
+		}
+	}
+	for _, host := range doc.RemoteHosts {
+		if err := q.UpsertTrafficName(ctx, dbq.UpsertTrafficNameParams{Kind: "remote_host", ID: host.ID, Name: host.Name, Role: host.Protocol}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func loadRemoteHosts(ctx context.Context, q *dbq.Queries, doc *configdoc.Document, userIndex map[int64]int, profileNames map[int64]string) error {
+	rows, err := q.ListRemoteHosts(ctx)
+	if err != nil {
+		return err
+	}
+	hostIdx := map[int64]int{}
+	for _, row := range rows {
+		host := configdoc.RemoteHost{
+			ID: row.ID, Name: row.Name, Enabled: row.Enabled != 0,
+			SSHHost: row.SshHost, SSHPort: int(row.SshPort), SSHUser: row.SshUser,
+			HostKeyAlgorithm: row.HostKeyAlgorithm, HostKeyFingerprint: row.HostKeyFingerprint,
+			Protocol: row.Protocol, InboundTag: row.InboundTag, Server: row.Server,
+			Port: int(row.Port), APIPort: int(row.ApiPort), LogLevel: row.LogLevel,
+			TLSMode: row.TlsMode, Domain: row.Domain, ACMEEmail: row.AcmeEmail,
+			WSPath: row.WsPath, LocalPort: int(row.LocalPort), ListenMode: row.ListenMode,
+			Flow: row.Flow, RealityDest: row.RealityDest,
+			RealityPrivateKey: row.RealityPrivateKey, RealityPublicKey: row.RealityPublicKey,
+			RealityFingerprint: row.RealityFingerprint,
+			DirectSub: row.DirectSub != 0, DirectSuffix: row.DirectSuffix,
+			Region: row.Region, DisplayTemplate: row.DisplayTemplate, Remark: row.Remark,
+			Users: []configdoc.UserRef{}, Clients: []configdoc.RemoteHostClient{},
+		}
+		if err := decodeColumn(row.RealityServerNames, &host.RealityServerNames); err != nil {
+			return err
+		}
+		if err := decodeColumn(row.RealityShortIds, &host.RealityShortIDs); err != nil {
+			return err
+		}
+		if err := decodeColumn(row.PreservedInbounds, &host.PreservedInbounds); err != nil {
+			return err
+		}
+		hostIdx[row.ID] = len(doc.RemoteHosts)
+		doc.RemoteHosts = append(doc.RemoteHosts, host)
+	}
+	userRows, err := q.ListRemoteHostUsers(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range userRows {
+		pos, ok := hostIdx[row.HostID]
+		if !ok {
+			continue
+		}
+		uIdx, ok := userIndex[row.UserID]
+		if !ok {
+			continue
+		}
+		ref := configdoc.UserRef{
+			User: doc.Users[uIdx].Name, Remark: row.Remark, DisplayTemplate: row.DisplayTemplate, Tag: row.Tag,
+		}
+		if row.ProfileID.Valid {
+			ref.Profile = profileNames[row.ProfileID.Int64]
+		}
+		doc.RemoteHosts[pos].Users = append(doc.RemoteHosts[pos].Users, ref)
+	}
+	clientRows, err := q.ListRemoteHostClients(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range clientRows {
+		pos, ok := hostIdx[row.HostID]
+		if !ok {
+			continue
+		}
+		doc.RemoteHosts[pos].Clients = append(doc.RemoteHosts[pos].Clients, configdoc.RemoteHostClient{
+			ID: row.ID, Email: row.Email, UUID: row.Uuid, Enabled: row.Enabled != 0, Note: row.Note,
+		})
+	}
+	return nil
+}
+
+func saveRemoteHosts(ctx context.Context, q *dbq.Queries, doc *configdoc.Document, userIDByName map[string]int64, profileIDs map[string]int64) error {
+	for index := range doc.RemoteHosts {
+		host := &doc.RemoteHosts[index]
+		serverNames, err := encodeColumn(host.RealityServerNames)
+		if err != nil {
+			return err
+		}
+		shortIDs, err := encodeColumn(host.RealityShortIDs)
+		if err != nil {
+			return err
+		}
+		preserved, err := encodeColumn(host.PreservedInbounds)
+		if err != nil {
+			return err
+		}
+		id, err := q.UpsertRemoteHost(ctx, dbq.UpsertRemoteHostParams{
+			NULLIF: host.ID, Position: int64(index), Name: host.Name, Enabled: boolInt(host.Enabled),
+			SshHost: host.SSHHost, SshPort: int64(host.SSHPort), SshUser: host.SSHUser,
+			HostKeyAlgorithm: host.HostKeyAlgorithm, HostKeyFingerprint: host.HostKeyFingerprint,
+			Protocol: host.Protocol, InboundTag: host.InboundTag, Server: host.Server,
+			Port: int64(host.Port), ApiPort: int64(host.APIPort), LogLevel: host.LogLevel,
+			TlsMode: host.TLSMode, Domain: host.Domain, AcmeEmail: host.ACMEEmail,
+			WsPath: host.WSPath, LocalPort: int64(host.LocalPort), ListenMode: host.ListenMode,
+			Flow: host.Flow, RealityDest: host.RealityDest, RealityServerNames: serverNames,
+			RealityPrivateKey: host.RealityPrivateKey, RealityPublicKey: host.RealityPublicKey,
+			RealityShortIds: shortIDs, RealityFingerprint: host.RealityFingerprint,
+			DirectSub: boolInt(host.DirectSub), DirectSuffix: host.DirectSuffix,
+			Region: host.Region, DisplayTemplate: host.DisplayTemplate, Remark: host.Remark,
+			PreservedInbounds: preserved,
+		})
+		if err != nil {
+			return fmt.Errorf("save remote host %s: %w", host.Name, err)
+		}
+		host.ID = id
+		for refPosition, ref := range host.Users {
+			userID, ok := userIDByName[ref.User]
+			if !ok {
+				return fmt.Errorf("remote host %s references a missing user: %s", host.Name, ref.User)
+			}
+			profileID := sql.NullInt64{}
+			if ref.Profile != "" && ref.Profile != configdoc.DefaultProfile {
+				value, ok := profileIDs[ref.User+"\x00"+ref.Profile]
+				if !ok {
+					return fmt.Errorf("remote host %s references a missing profile: %s/%s", host.Name, ref.User, ref.Profile)
+				}
+				profileID = sql.NullInt64{Int64: value, Valid: true}
+			}
+			if _, err := q.InsertRemoteHostUser(ctx, dbq.InsertRemoteHostUserParams{
+				HostID: id, Position: int64(refPosition), UserID: userID, ProfileID: profileID,
+				Remark: ref.Remark, DisplayTemplate: ref.DisplayTemplate, Tag: ref.Tag,
+			}); err != nil {
+				return fmt.Errorf("save remote host %s user %s: %w", host.Name, ref.User, err)
+			}
+		}
+		for cPosition := range host.Clients {
+			client := &host.Clients[cPosition]
+			cID, err := q.InsertRemoteHostClient(ctx, dbq.InsertRemoteHostClientParams{
+				NULLIF: client.ID, HostID: id, Position: int64(cPosition),
+				Email: client.Email, Uuid: client.UUID, Enabled: boolInt(client.Enabled), Note: client.Note,
+			})
+			if err != nil {
+				return fmt.Errorf("save remote host %s client %s: %w", host.Name, client.Email, err)
+			}
+			client.ID = cID
 		}
 	}
 	return nil

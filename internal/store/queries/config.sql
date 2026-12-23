@@ -120,8 +120,9 @@ RETURNING id;
 -- name: InsertInbound :one
 INSERT INTO inbounds (id, stack_id, position, name, protocol, listen, port, sub, udp, network, ws_path,
                       ws_headers, grpc_service_name, method, password, auth_type, auth_username, auth_password,
-                      server, remark, display_template, region, tag)
-VALUES (nullif(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                      server, remark, display_template, region, tag,
+                      flow, security, reality_dest, reality_server_names, reality_private_key, reality_public_key, reality_short_ids, reality_fingerprint)
+VALUES (nullif(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id;
 
 -- name: InsertInboundUserRef :exec
@@ -133,8 +134,8 @@ INSERT INTO mihomo_listeners (stack_id, kind, enabled, name, listen, port, auth,
 VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: InsertMihomoUpstream :one
-INSERT INTO mihomo_upstreams (id, stack_id, position, enabled, name, type, ref_inbound_id, raw_config, ref_user_id, ref_profile_id)
-VALUES (nullif(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO mihomo_upstreams (id, stack_id, position, enabled, name, type, ref_inbound_id, raw_config, ref_user_id, ref_profile_id, ref_remote_host_id, ref_remote_client_email)
+VALUES (nullif(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id;
 
 -- name: InsertMihomoGroup :one

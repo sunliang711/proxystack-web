@@ -14,6 +14,7 @@ import (
 	"proxystack-web/internal/favicon"
 	"proxystack-web/internal/notify"
 	"proxystack-web/internal/paths"
+	"proxystack-web/internal/remotehost"
 	"proxystack-web/internal/runtime"
 	"proxystack-web/internal/store"
 	"proxystack-web/internal/subpublish"
@@ -47,6 +48,8 @@ type Service struct {
 	SubPublisher subpublish.Client
 	// SubDeployer 通过同一 SSH 通道检测、安装、更新和回滚订阅端。
 	SubDeployer subpublish.Deployer
+	// RemoteHost 通过同一 SSH 密钥管理远端 Xray 主机（探测、配置、热更新客户端与流量采集）。
+	RemoteHost remotehost.Client
 
 	// runtimeMu 串行化 apply、unit 操作和暂停生效，避免并发写生成物或重启同一 unit。
 	runtimeMu     sync.Mutex
@@ -63,6 +66,8 @@ type Service struct {
 	providerUpdates providerUpdates
 	subDeployMu   sync.Mutex
 	subDeploying  map[int64]bool
+	remoteApplyMu sync.Mutex
+	remoteApplying map[int64]bool
 	selfUpgradeMu sync.Mutex
 	guard         loginGuard
 	// notificationMu 串行化邮件发送与出口事件替换，避免恢复后发送滞后的故障邮件。
@@ -94,6 +99,7 @@ func New(st *store.Store, layout paths.Layout) *Service {
 		Events:       events.New(),
 		SubPublisher: subpublish.SSHClient{},
 		SubDeployer:  subpublish.SSHClient{},
+		RemoteHost:   remotehost.SSHClient{},
 	}
 }
 

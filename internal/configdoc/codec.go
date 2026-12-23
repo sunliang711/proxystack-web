@@ -78,6 +78,12 @@ func (d *Document) Normalize() {
 	for index := range d.Stacks {
 		d.Stacks[index].Normalize()
 	}
+	for index := range d.RemoteHosts {
+		d.RemoteHosts[index].Normalize()
+	}
+	if d.RemoteHosts == nil {
+		d.RemoteHosts = []RemoteHost{}
+	}
 	if d.Templates == nil {
 		d.Templates = &Templates{}
 	} else {
@@ -239,6 +245,26 @@ func (s *Stack) Normalize() {
 		if inbound.WSHeaders == nil {
 			inbound.WSHeaders = map[string]string{}
 		}
+		if inbound.RealityServerNames == nil {
+			inbound.RealityServerNames = []string{}
+		}
+		if inbound.RealityShortIDs == nil {
+			inbound.RealityShortIDs = []string{}
+		}
+		if inbound.Protocol == "vless" {
+			if inbound.Network == "" || inbound.Network == "raw" {
+				inbound.Network = "tcp"
+			}
+			if inbound.Security == "" {
+				inbound.Security = "reality"
+			}
+			if inbound.Flow == "" {
+				inbound.Flow = "xtls-rprx-vision"
+			}
+			if inbound.RealityFingerprint == "" {
+				inbound.RealityFingerprint = "chrome"
+			}
+		}
 		if (inbound.Protocol == "socks5" || inbound.Protocol == "http") && inbound.AuthType == "" {
 			inbound.AuthType = "noauth"
 		}
@@ -273,6 +299,9 @@ func (s *Stack) Normalize() {
 		if s.Mihomo.Upstreams[index].IsInboundReference() && s.Mihomo.Upstreams[index].Profile == DefaultProfile {
 			s.Mihomo.Upstreams[index].Profile = ""
 		}
+		if s.Mihomo.Upstreams[index].IsRemoteHostReference() && s.Mihomo.Upstreams[index].Profile == DefaultProfile {
+			s.Mihomo.Upstreams[index].Profile = ""
+		}
 		if s.Mihomo.Upstreams[index].Enabled == nil {
 			enabled := true
 			s.Mihomo.Upstreams[index].Enabled = &enabled
@@ -294,5 +323,79 @@ func (s *Stack) Normalize() {
 	}
 	if s.Mihomo.Rules.Extra == nil {
 		s.Mihomo.Rules.Extra = []Rule{}
+	}
+}
+
+// Normalize 补齐远端主机的空列表与默认值。
+func (h *RemoteHost) Normalize() {
+	if h.SSHPort == 0 {
+		h.SSHPort = 22
+	}
+	if h.SSHUser == "" {
+		h.SSHUser = "root"
+	}
+	if h.Port == 0 {
+		h.Port = 443
+	}
+	if h.APIPort == 0 {
+		h.APIPort = 18080
+	}
+	if h.LogLevel == "" {
+		h.LogLevel = "warning"
+	}
+	if h.Protocol == "vmess" {
+		if h.TLSMode == "" {
+			h.TLSMode = "nginx"
+		}
+		if h.WSPath == "" {
+			h.WSPath = "/vmess-websocket"
+		}
+		if h.LocalPort == 0 {
+			h.LocalPort = 10086
+		}
+		if h.Server == "" && h.Domain != "" {
+			h.Server = h.Domain
+		}
+		if h.InboundTag == "" {
+			h.InboundTag = "vmess-websocket"
+		}
+	}
+	if h.Protocol == "vless" {
+		if h.ListenMode == "" {
+			h.ListenMode = "dual"
+		}
+		if h.Flow == "" {
+			h.Flow = "xtls-rprx-vision"
+		}
+		if h.RealityDest == "" {
+			h.RealityDest = "www.microsoft.com:443"
+		}
+		if len(h.RealityServerNames) == 0 {
+			h.RealityServerNames = []string{"www.microsoft.com"}
+		}
+		if h.RealityFingerprint == "" {
+			h.RealityFingerprint = "chrome"
+		}
+		if h.InboundTag == "" {
+			h.InboundTag = "vless-reality"
+		}
+		if h.Server == "" && h.SSHHost != "" {
+			h.Server = h.SSHHost
+		}
+	}
+	if h.RealityServerNames == nil {
+		h.RealityServerNames = []string{}
+	}
+	if h.RealityShortIDs == nil {
+		h.RealityShortIDs = []string{}
+	}
+	if h.PreservedInbounds == nil {
+		h.PreservedInbounds = []RawMapping{}
+	}
+	if h.Users == nil {
+		h.Users = []UserRef{}
+	}
+	if h.Clients == nil {
+		h.Clients = []RemoteHostClient{}
 	}
 }

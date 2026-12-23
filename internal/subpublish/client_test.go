@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
+
+	"proxystack-web/internal/sshutil"
 )
 
 func TestProbeSourceHeaderMustMatchTarget(t *testing.T) {
@@ -32,9 +34,9 @@ func TestRemoteAddressAlwaysUsesLoopback(t *testing.T) {
 }
 
 func TestHostKeyAlgorithmsMatchConfiguredKeyType(t *testing.T) {
-	require.Equal(t, []string{ssh.KeyAlgoED25519}, hostKeyAlgorithms[ssh.KeyAlgoED25519])
-	require.Equal(t, []string{ssh.KeyAlgoECDSA256}, hostKeyAlgorithms[ssh.KeyAlgoECDSA256])
-	require.Equal(t, []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256}, hostKeyAlgorithms[ssh.KeyAlgoRSA])
+	require.Equal(t, []string{ssh.KeyAlgoED25519}, sshutil.HostKeyAlgorithms(ssh.KeyAlgoED25519))
+	require.Equal(t, []string{ssh.KeyAlgoECDSA256}, sshutil.HostKeyAlgorithms(ssh.KeyAlgoECDSA256))
+	require.Equal(t, []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256}, sshutil.HostKeyAlgorithms(ssh.KeyAlgoRSA))
 	require.True(t, SupportedHostKeyType(ssh.KeyAlgoRSA))
 	require.False(t, SupportedHostKeyType("ssh-dss"))
 }

@@ -542,11 +542,11 @@ nodes:
     remark: Manual Vmess
     uuid: 11111111-1111-4111-8111-111111111111
     network: ws
-    tls: true
+    unknown_extra: true
 `))
 
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "field tls not found")
+	require.Contains(t, err.Error(), "field unknown_extra not found")
 }
 
 // TestLoadInputContentRejectsUnknownAuthFieldWithoutDirect 验证默认节点仍严格拒绝 auth 内未知字段。
@@ -973,4 +973,78 @@ func cloneInput(input subgen.Input) subgen.Input {
 	cloned := input
 	cloned.Nodes = append([]subgen.Node(nil), input.Nodes...)
 	return cloned
+}
+
+// TestVlessRealitySubscriptionRendering 验证 vless reality 标准节点可生成 Clash 订阅并在 Surge 中安全跳过。
+func TestVlessRealitySubscriptionRendering(t *testing.T) {
+	priv, pub, err := domain.GenerateRealityKeyPair()
+	require.NoError(t, err)
+	stackSet := domain.StackSet{
+		Config: domain.GlobalConfig{
+			ExternalHost: "reality.example.com",
+			Users: []domain.UserProfile{
+				{User: "alice", Profile: "default", UUID: "11111111-1111-4111-8111-111111111111"},
+			},
+			PortRanges: domain.PortRanges{
+				XrayInbound:    domain.PortRange{Start: 20000, End: 20010},
+				ClashSocks:     domain.PortRange{Start: 20011, End: 20020},
+				ClashHTTP:      domain.PortRange{Start: 20021, End: 20030},
+				XrayAPIRange:   domain.PortRange{Start: 20031, End: 20040},
+				ClashControler: domain.PortRange{Start: 20041, End: 20050},
+			},
+			Defaults: domain.DefaultDefaultsConfig(),
+		},
+		Stacks: []domain.Stack{
+			{
+				Name:    "edge",
+				Enabled: true,
+				Xray: domain.XrayConfig{
+					Enabled: true,
+					Inbounds: []domain.Inbound{
+						{
+							Name:     "vless",
+							Protocol: "vless",
+							Listen:   "0.0.0.0",
+							Port:     443,
+							Sub:      true,
+							Network:  "tcp",
+							Flow:     "xtls-rprx-vision",
+							Security: "reality",
+							Reality: &domain.RealityConfig{
+								Dest:        "www.microsoft.com:443",
+								ServerNames: []string{"www.microsoft.com"},
+								PrivateKey:  priv,
+								PublicKey:   pub,
+								ShortIDs:    []string{"3be1be2c"},
+								Fingerprint: "chrome",
+							},
+							UserRefs: []domain.InboundUserRef{{User: "alice"}},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	input, err := subgen.RenderStackInputAt(stackSet, "local", fixedGeneratedAt)
+	require.NoError(t, err)
+	require.Len(t, input.Nodes, 1)
+	require.Equal(t, "vless", input.Nodes[0].Protocol)
+	require.NotNil(t, input.Nodes[0].RealityOpts)
+	require.Equal(t, pub, input.Nodes[0].RealityOpts.PublicKey)
+
+	index, err := subgen.BuildIndex(input.Nodes, []string{"local"}, subgen.Access{Type: "token", Token: "t"}, fixedGeneratedAt)
+	require.NoError(t, err)
+
+	clashOut, err := subgen.Render(subgen.FormatClash, index, "alice", "", subgen.SurgeManaged{})
+	require.NoError(t, err)
+	require.Contains(t, clashOut, "type: vless")
+	require.Contains(t, clashOut, "flow: xtls-rprx-vision")
+	require.Contains(t, clashOut, "public-key: "+pub)
+	require.Contains(t, clashOut, "short-id: 3be1be2c")
+	require.Contains(t, clashOut, "client-fingerprint: chrome")
+
+	surgeOut, err := subgen.Render(subgen.FormatSurge, index, "alice", "", subgen.SurgeManaged{})
+	require.NoError(t, err)
+	require.NotContains(t, surgeOut, "reality.example.com")
 }

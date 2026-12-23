@@ -112,6 +112,16 @@ func renderInboundNodes(stackSet domain.StackSet, stack domain.Stack, inbound do
 			nodes = append(nodes, node)
 		}
 		return nodes, nil
+	case inbound.Protocol == "vless":
+		nodes := make([]Node, 0, len(inbound.Users))
+		for _, user := range inbound.Users {
+			node, err := renderVlessUserNode(stackSet, stack, inbound, user)
+			if err != nil {
+				return nil, err
+			}
+			nodes = append(nodes, node)
+		}
+		return nodes, nil
 	case inbound.Protocol == "shadowsocks" && len(inbound.Users) > 0:
 		nodes := make([]Node, 0, len(inbound.Users))
 		for _, user := range inbound.Users {
@@ -202,6 +212,56 @@ func renderVmessUserNode(stackSet domain.StackSet, stack domain.Stack, inbound d
 		Network:  inbound.Network,
 		WSOpts:   inbound.WSOpts,
 		GRPCOpts: inbound.GRPCOpts,
+	}
+	applyInboundUDP(&node, inbound)
+	if err := node.Validate(); err != nil {
+		return Node{}, err
+	}
+	return node, nil
+}
+
+func renderVlessUserNode(stackSet domain.StackSet, stack domain.Stack, inbound domain.Inbound, user domain.InboundUser) (Node, error) {
+	tag := user.Tag
+	if tag == "" {
+		tag = inbound.TagOrDefault() + ":" + user.User
+	}
+	remark, err := subscriptionRemark(stack.Name, inbound, user.User, user.ProfileOrDefault(), firstNonEmpty(user.Remark, inbound.Remark),
+		user.DisplayTemplate, inbound.DisplayTemplate, stackSet.Config.SubscriptionDisplayTemplate)
+	if err != nil {
+		return Node{}, err
+	}
+	flow := inbound.Flow
+	if flow == "" {
+		flow = "xtls-rprx-vision"
+	}
+	tls := true
+	node := Node{
+		ID:       stack.Name + ":" + inbound.Name + ":" + user.User,
+		User:     user.User,
+		Protocol: inbound.Protocol,
+		Server:   subscriptionServer(stackSet, inbound),
+		Port:     inbound.Port,
+		Tag:      tag,
+		Remark:   remark,
+		Region:   inbound.Region,
+		UUID:     user.UUID,
+		Network:  "tcp",
+		Flow:     flow,
+		TLS:      &tls,
+	}
+	if inbound.Reality != nil {
+		if len(inbound.Reality.ServerNames) > 0 {
+			node.ServerName = inbound.Reality.ServerNames[0]
+		}
+		node.Fingerprint = firstNonEmpty(inbound.Reality.Fingerprint, "chrome")
+		shortID := ""
+		if len(inbound.Reality.ShortIDs) > 0 {
+			shortID = inbound.Reality.ShortIDs[0]
+		}
+		node.RealityOpts = &domain.RealityOptions{
+			PublicKey: inbound.Reality.PublicKey,
+			ShortID:   shortID,
+		}
 	}
 	applyInboundUDP(&node, inbound)
 	if err := node.Validate(); err != nil {

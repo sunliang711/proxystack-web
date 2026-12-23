@@ -640,6 +640,7 @@ func (s *Service) syncDisabled(ctx context.Context, current *configdoc.Document,
 			}
 		}
 	}
+	notes = append(notes, s.syncRemoteHostPauses(ctx, current, oldSet, newSet)...)
 	s.publishUnitStates(ctx)
 	return notes
 }

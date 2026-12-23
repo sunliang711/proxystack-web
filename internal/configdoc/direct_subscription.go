@@ -316,3 +316,143 @@ func directSubscriptionName(doc *Document, stack Stack, user User, protocol stri
 		display, inbound.DisplayTemplate, globalDisplay)
 	return name, inbound.Region, err
 }
+
+// RemoteHostDirectNodes 为开启直连订阅的远端主机生成用户订阅节点。
+func RemoteHostDirectNodes(doc *Document) ([]sub.Node, error) {
+	nodes := []sub.Node{}
+	globalDisplay := ""
+	if doc.Settings != nil {
+		globalDisplay = doc.Settings.Subscription.DisplayTemplate
+	}
+	for _, host := range doc.RemoteHosts {
+		if !host.Enabled || !host.DirectSub {
+			continue
+		}
+		for _, ref := range host.Users {
+			uIdx := doc.UserByName(ref.User)
+			if uIdx < 0 {
+				return nil, fmt.Errorf("remote host %s references a missing user: %s", host.Name, ref.User)
+			}
+			user := doc.Users[uIdx]
+			if slices.Contains(user.PausedStacks, host.Name) {
+				continue
+			}
+			profileName := domain.NormalizeUserProfile(ref.Profile)
+			uuid := user.UUID
+			profileRemark, profileDisplay := "", ""
+			if profileName != DefaultProfile {
+				for _, p := range user.Profiles {
+					if p.Name == profileName {
+						uuid = p.UUID
+						profileRemark, profileDisplay = p.Remark, p.DisplayTemplate
+						break
+					}
+				}
+			}
+			if uuid == "" {
+				continue
+			}
+			inbound := domain.Inbound{
+				Name:            host.Name,
+				Protocol:        host.Protocol,
+				Port:            host.Port,
+				Remark:          host.Remark,
+				DisplayTemplate: host.DisplayTemplate,
+				Region:          host.Region,
+			}
+			configuredRemark := firstNonEmpty(ref.Remark, profileRemark, host.Remark)
+			remark, err := sub.SubscriptionRemark(host.Name, inbound, user.Name, profileName, configuredRemark,
+				ref.DisplayTemplate, profileDisplay, user.DisplayTemplate, host.DisplayTemplate, globalDisplay)
+			if err != nil {
+				return nil, fmt.Errorf("remote host %s user %s: %w", host.Name, user.Name, err)
+			}
+			if host.DirectSuffix != "" {
+				remark += host.DirectSuffix
+			}
+			tag := ref.Tag
+			if tag == "" {
+				tag = fmt.Sprintf("remote:%s:%s", host.Name, user.Name)
+			}
+			id := fmt.Sprintf("remote:%s:%s", host.Name, user.Name)
+			udp := true
+			node := sub.Node{
+				ID:       id,
+				User:     user.Name,
+				Protocol: host.Protocol,
+				Server:   host.Server,
+				Port:     host.Port,
+				Tag:      tag,
+				Remark:   remark,
+				Region:   host.Region,
+				UUID:     uuid,
+				UDP:      &udp,
+			}
+			switch host.Protocol {
+			case "vmess":
+				if node.Server == "" {
+					node.Server = host.Domain
+				}
+				wsHost := host.Domain
+				if wsHost == "" {
+					wsHost = node.Server
+				}
+				wsPath := host.WSPath
+				if wsPath == "" {
+					wsPath = "/vmess-websocket"
+				}
+				tls := true
+				node.Network = "ws"
+				node.TLS = &tls
+				node.ServerName = wsHost
+				node.WSOpts = &domain.WebSocketOptions{
+					Path:    wsPath,
+					Headers: map[string]string{"Host": wsHost},
+				}
+			case "vless":
+				if node.Server == "" {
+					node.Server = host.SSHHost
+				}
+				tls := true
+				flow := host.Flow
+				if flow == "" {
+					flow = "xtls-rprx-vision"
+				}
+				fp := host.RealityFingerprint
+				if fp == "" {
+					fp = "chrome"
+				}
+				sni := ""
+				if len(host.RealityServerNames) > 0 {
+					sni = host.RealityServerNames[0]
+				}
+				shortID := ""
+				if len(host.RealityShortIDs) > 0 {
+					shortID = host.RealityShortIDs[0]
+				}
+				node.Network = "tcp"
+				node.Flow = flow
+				node.TLS = &tls
+				node.ServerName = sni
+				node.Fingerprint = fp
+				node.RealityOpts = &domain.RealityOptions{
+					PublicKey: host.RealityPublicKey,
+					ShortID:   shortID,
+				}
+			}
+			if err := node.Validate(); err != nil {
+				return nil, fmt.Errorf("remote host %s user %s: %w", host.Name, user.Name, err)
+			}
+			nodes = append(nodes, node)
+		}
+	}
+	return nodes, nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}

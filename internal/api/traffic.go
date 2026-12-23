@@ -19,7 +19,7 @@ type trafficOverviewOutput struct {
 }
 
 type trafficStatsInput struct {
-	View    string `query:"view" enum:"user,stack" default:"user" doc:"统计视角"`
+	View    string `query:"view" enum:"user,stack,remote_host" default:"user" doc:"统计视角"`
 	Level   string `query:"level" enum:"hour,day,month,year" default:"day"`
 	From    int64  `query:"from" doc:"开始时间（Unix 秒）"`
 	To      int64  `query:"to" doc:"结束时间（Unix 秒），不含"`

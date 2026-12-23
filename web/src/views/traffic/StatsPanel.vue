@@ -20,7 +20,13 @@ import { chartAreas, compareChange, totalOf } from '../../util/traffic-stats'
 type Row = Schemas['TrafficStatsRow']
 type Option<T> = { label: string; value: T }
 
-const props = defineProps<{ view: 'user' | 'stack'; timezone: string; userOptions: Option<number>[]; stackOptions: Option<number>[] }>()
+const props = defineProps<{
+  view: 'user' | 'stack' | 'remote_host'
+  timezone: string
+  userOptions: Option<number>[]
+  stackOptions: Option<number>[]
+  hostOptions?: Option<number>[]
+}>()
 const message = useMessage()
 const route = useRoute()
 const router = useRouter()
@@ -39,6 +45,7 @@ const range = ref<TrafficRange>(
 )
 const users = ref<number[]>(ids(linked.users))
 const stacks = ref<number[]>(ids(linked.stacks))
+const hosts = ref<number[]>(ids(linked.hosts))
 const compare = ref(linked.compare === '1')
 const showZero = ref(linked.zero === '1')
 const pickerType = computed(() => ({ hour: 'datetimerange', day: 'daterange', month: 'monthrange', year: 'yearrange' } as const)[level.value])
@@ -78,7 +85,7 @@ function switchCoarser() {
   if (next) level.value = next
 }
 
-watch([level, range, users, stacks, compare, showZero], () => {
+watch([level, range, users, stacks, hosts, compare, showZero], () => {
   const custom = range.value.join() !== defaultTrafficRange(level.value, props.timezone).join()
   const ours = {
     level: level.value === 'hour' ? undefined : level.value,
@@ -86,6 +93,7 @@ watch([level, range, users, stacks, compare, showZero], () => {
     to: custom ? range.value[1] : undefined,
     users: users.value.length ? users.value.join(',') : undefined,
     stacks: stacks.value.length ? stacks.value.join(',') : undefined,
+    hosts: hosts.value.length ? hosts.value.join(',') : undefined,
     compare: compare.value ? '1' : undefined,
     zero: showZero.value ? '1' : undefined,
   }
@@ -96,8 +104,9 @@ watch([level, range, users, stacks, compare, showZero], () => {
 
 const result = ref<Schemas['TrafficStats'] | null>(null)
 const loading = ref(false)
+const selectedTargetIds = computed(() => (props.view === 'remote_host' ? hosts.value : stacks.value))
 function params() {
-  return { view: props.view, level: level.value, ...bounds.value, users: users.value.join(','), stacks: stacks.value.join(','), compare: compare.value }
+  return { view: props.view, level: level.value, ...bounds.value, users: users.value.join(','), stacks: selectedTargetIds.value.join(','), compare: compare.value }
 }
 let version = 0
 async function load() {
@@ -113,7 +122,7 @@ async function load() {
   }
   result.value = data
 }
-watch([level, range, users, stacks, compare], load, { immediate: true })
+watch([() => props.view, level, range, users, stacks, hosts, compare], load, { immediate: true })
 
 async function exportCSV() {
   const { data, error, response } = await api.GET('/api/traffic/stats/export', { params: { query: params() }, parseAs: 'blob' })
@@ -126,7 +135,7 @@ async function exportCSV() {
 }
 
 const levelName = computed(() => ({ hour: '小时', day: '日', month: '月', year: '年' })[level.value])
-const filteredByUsers = computed(() => props.view === 'stack' && users.value.length > 0)
+const filteredByUsers = computed(() => (props.view === 'stack' || props.view === 'remote_host') && users.value.length > 0)
 const rows = computed(() => (result.value?.rows ?? []).filter((row) => showZero.value || totalOf(row) > 0))
 const hiddenZero = computed(() => (result.value?.rows.length ?? 0) - rows.value.length)
 const total = computed(() => result.value?.total)
@@ -143,8 +152,14 @@ const chartSeries = computed(() => single.value ? statsSeries(single.value.child
 const chartLabels = computed(() => result.value ? bucketLabels(result.value.buckets, level.value, result.value.timezone, level.value === 'hour' && result.value.buckets.length > 24) : [])
 const areas = computed(() => result.value ? chartAreas(result.value.buckets, result.value.to, result.value.available_from, result.value.gaps) : [])
 const chartTitle = computed(() => {
-  if (single.value) return props.view === 'user' ? `${single.value.name} 在各 Stack 的用量` : `${single.value.name} 的各用户用量`
-  return props.view === 'user' ? '各用户用量趋势' : '各 Stack 用量趋势'
+  if (single.value) {
+    if (props.view === 'user') return `${single.value.name} 在各 Stack 的用量`
+    if (props.view === 'remote_host') return `${single.value.name} 的各用户及独立客户端用量`
+    return `${single.value.name} 的各用户用量`
+  }
+  if (props.view === 'user') return '各用户用量趋势'
+  if (props.view === 'remote_host') return '各远端主机用量趋势'
+  return '各 Stack 用量趋势'
 })
 
 const changeTag = (current: number, previous?: { up: number; down: number } | null) => {
@@ -158,6 +173,8 @@ function nameCell(row: Row): VNodeChild {
   const name = linkable ? h(EntityLink, { kind: row.kind as 'user' | 'stack', id: row.id, name: row.name }) : h(NText, { depth: row.kind === 'relay' || row.kind === 'shared' || row.kind === 'unknown' ? 2 : 1 }, () => row.name)
   const tags: VNodeChild[] = []
   if (row.deleted) tags.push(h(NTag, { size: 'small', bordered: false }, () => '已删除'))
+  if (row.kind === 'client') tags.push(h(NTag, { size: 'small', bordered: false, type: 'warning' }, () => '独立客户端'))
+  if (row.kind === 'remote_host' && row.role) tags.push(h(NTag, { size: 'small', bordered: false, type: row.role === 'vless' ? 'success' : 'info' }, () => row.role.toUpperCase()))
   if (row.role === 'auto') tags.push(h(NTag, { size: 'small', bordered: false, type: 'info' }, () => 'auto'))
   if (row.excluded) tags.push(h(NTooltip, null, { trigger: () => h(NTag, { size: 'small', bordered: false }, () => '不计入合计'), default: () => 'auto stack 的流量经 edge stack 的 relay 入站出去，已在 edge stack 计入' }))
   return tags.length ? h(NSpace, { size: 6, align: 'center', wrap: false }, () => [name, ...tags]) : name
@@ -194,10 +211,12 @@ const columns = computed<DataTableColumns<Row>>(() => [
     type: 'expand',
     expandable: (row) => row.children.length > 0 || row.profiles.length > 0,
     renderExpand: (row) => h('div', { class: 'breakdowns' }, props.view === 'user'
-      ? [breakdown('各 Stack', row.children, totalOf(row)), breakdown('各凭据档案', row.profiles, totalOf(row))]
-      : [breakdown(filteredByUsers.value ? '所选用户' : '各用户及未归属流量', row.children, totalOf(row))]),
+      ? [breakdown('各 Stack / 远端主机', row.children, totalOf(row)), breakdown('各凭据档案', row.profiles, totalOf(row))]
+      : props.view === 'remote_host'
+        ? [breakdown(filteredByUsers.value ? '所选用户' : '各托管用户与独立客户端', row.children, totalOf(row))]
+        : [breakdown(filteredByUsers.value ? '所选用户' : '各用户及未归属流量', row.children, totalOf(row))]),
   },
-  { title: props.view === 'user' ? '用户' : 'Stack', key: 'name', minWidth: 180, render: nameCell },
+  { title: props.view === 'user' ? '用户' : props.view === 'remote_host' ? '远端主机' : 'Stack', key: 'name', minWidth: 180, render: nameCell },
   { title: '上行', key: 'up', minWidth: 100, sorter: (a, b) => a.up - b.up, render: (row) => formatBytes(row.up) },
   { title: '下行', key: 'down', minWidth: 100, sorter: (a, b) => a.down - b.down, render: (row) => formatBytes(row.down) },
   { title: '合计', key: 'total', minWidth: 110, defaultSortOrder: 'descend', sorter: (a, b) => totalOf(a) - totalOf(b), render: (row) => h(NText, { strong: true }, () => formatBytes(totalOf(row))) },
@@ -262,7 +281,8 @@ const summary = (): Record<string, { value: VNodeChild }> => {
         <span class="filter-label">筛选</span>
         <div class="object-row">
           <NSelect v-model:value="users" :options="userOptions" multiple clearable filterable max-tag-count="responsive" size="small" placeholder="全部用户" />
-          <NSelect v-model:value="stacks" :options="stackOptions" multiple clearable filterable max-tag-count="responsive" size="small" placeholder="全部 Stack" />
+          <NSelect v-if="view === 'remote_host'" v-model:value="hosts" :options="hostOptions ?? []" multiple clearable filterable max-tag-count="responsive" size="small" placeholder="全部远端主机" />
+          <NSelect v-else v-model:value="stacks" :options="stackOptions" multiple clearable filterable max-tag-count="responsive" size="small" placeholder="全部 Stack" />
         </div>
         <div class="stats-switches">
           <label><NSwitch v-model:value="compare" size="small" /> 对比上一期</label>
@@ -274,7 +294,8 @@ const summary = (): Record<string, { value: VNodeChild }> => {
 
     <NText depth="3" class="stats-note">
       统计范围：{{ rangeLabel }}，按完整的{{ levelName }}汇总，当前周期统计至最近一次采集。
-      <template v-if="view === 'user'">按用户计数，合并同一用户的全部凭据档案；用户在哪个 stack 接入，流量就记在哪个 stack。</template>
+      <template v-if="view === 'user'">按用户计数，合并同一用户的全部凭据档案；用户在哪个 stack 或远端主机接入，流量就记在对应节点。</template>
+      <template v-else-if="view === 'remote_host'">统计各远端主机上托管用户与未纳管独立客户端的流量；展开行可区分各用户与独立客户端明细。</template>
       <template v-else-if="filteredByUsers">已筛选用户：按这些用户的计数统计，各 stack 之间没有重复，合计包含 auto stack。</template>
       <template v-else>按各 stack 的入站计数。<template v-if="excludedNames.length">合计不含 auto stack {{ excludedNames.join('、') }}：它们的流量经 edge stack 的 relay 入站出去，已计入 edge stack。</template>展开一行可查看各用户和未归属到用户的流量。</template>
     </NText>
@@ -307,8 +328,8 @@ const summary = (): Record<string, { value: VNodeChild }> => {
       <NEmpty v-else :description="loading ? '正在加载' : '所选范围内没有用量'" />
     </NCard>
 
-    <NCard :title="view === 'user' ? '各用户明细' : '各 Stack 明细'" size="small">
-      <NText v-if="hiddenZero > 0" depth="3" class="hidden-zero">另有 {{ hiddenZero }} 个零用量的{{ view === 'user' ? '用户' : ' Stack' }}未显示，打开「显示零用量」查看。</NText>
+    <NCard :title="view === 'user' ? '各用户明细' : view === 'remote_host' ? '各远端主机明细' : '各 Stack 明细'" size="small">
+      <NText v-if="hiddenZero > 0" depth="3" class="hidden-zero">另有 {{ hiddenZero }} 个零用量的{{ view === 'user' ? '用户' : view === 'remote_host' ? '远端主机' : ' Stack' }}未显示，打开「显示零用量」查看。</NText>
       <NDataTable
         :columns="columns" :data="rows" :loading="loading" :summary="summary" summary-placement="top"
         :row-key="(row: Row) => `${row.kind}:${row.id}`" children-key="__none" :pagination="{ pageSize: 20 }" :scroll-x="760" size="small"

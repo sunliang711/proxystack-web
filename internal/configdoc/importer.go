@@ -50,7 +50,7 @@ type PortChange struct {
 // ImportEntry 是预览中的一个实体。
 type ImportEntry struct {
 	Key                string       `json:"key"`
-	Kind               string       `json:"kind" enum:"settings,user,stack,manual_node,remote_source,templates,safekeep"`
+	Kind               string       `json:"kind" enum:"settings,user,stack,remote_host,manual_node,remote_source,templates,safekeep"`
 	Name               string       `json:"name"`
 	Action             string       `json:"action" enum:"create,overwrite,skip,rename,excluded"`
 	NewName            string       `json:"new_name,omitempty"`
@@ -77,6 +77,7 @@ func PlanImport(current, incoming *Document, opts ImportOptions) (*ImportPlan, e
 	if opts.Mode == ImportReplace {
 		result.Users = []User{}
 		result.Stacks = []Stack{}
+		result.RemoteHosts = []RemoteHost{}
 		result.ManualNodes = []ManualNode{}
 		result.RemoteSources = []RemoteSource{}
 	}
@@ -258,6 +259,41 @@ func PlanImport(current, incoming *Document, opts ImportOptions) (*ImportPlan, e
 			})
 			entry.NewName = source.Name
 			result.RemoteSources = append(result.RemoteSources, source)
+		default:
+			entry.Action = ActionSkip
+		}
+		plan.Entries = append(plan.Entries, entry)
+	}
+	for _, host := range incoming.RemoteHosts {
+		host.ID = 0
+		for cIdx := range host.Clients {
+			host.Clients[cIdx].ID = 0
+		}
+		key := "remote_host:" + host.Name
+		entry := ImportEntry{Key: key, Kind: "remote_host", Name: host.Name, PortChanges: []PortChange{}}
+		existing := result.RemoteHostByName(host.Name)
+		switch {
+		case excluded(key):
+			entry.Action = ActionExcluded
+		case existing < 0:
+			entry.Action = ActionCreate
+			result.RemoteHosts = append(result.RemoteHosts, host)
+		case opts.Conflict == ConflictOverwrite:
+			entry.Action = ActionOverwrite
+			host.ID = result.RemoteHosts[existing].ID
+			if host.RealityPrivateKey == "" {
+				host.RealityPrivateKey = result.RemoteHosts[existing].RealityPrivateKey
+			}
+			result.RemoteHosts[existing] = host
+		case opts.Conflict == ConflictRename:
+			entry.Action = ActionRename
+			oldName := host.Name
+			host.Name = uniqueName(host.Name, func(name string) bool {
+				return result.RemoteHostByName(name) >= 0 || incoming.RemoteHostByName(name) >= 0
+			})
+			RenameRemoteHost(incoming, oldName, host.Name)
+			entry.NewName = host.Name
+			result.RemoteHosts = append(result.RemoteHosts, host)
 		default:
 			entry.Action = ActionSkip
 		}
@@ -454,6 +490,9 @@ func fillMissingStackSecrets(stack *Stack, existing *Stack) {
 		}
 		if inbound.AuthPassword == "" {
 			inbound.AuthPassword = existing.Xray.Inbounds[old].AuthPassword
+		}
+		if inbound.RealityPrivateKey == "" {
+			inbound.RealityPrivateKey = existing.Xray.Inbounds[old].RealityPrivateKey
 		}
 	}
 }

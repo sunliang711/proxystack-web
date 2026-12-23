@@ -16,16 +16,19 @@ import (
 
 // 统计视角。
 const (
-	StatsViewUser  = "user"
-	StatsViewStack = "stack"
+	StatsViewUser       = "user"
+	StatsViewStack      = "stack"
+	StatsViewRemoteHost = "remote_host"
 )
 
 // 统计行的类型。
 const (
-	StatsRowTotal   = "total"
-	StatsRowUser    = "user"
-	StatsRowStack   = "stack"
-	StatsRowProfile = "profile"
+	StatsRowTotal      = "total"
+	StatsRowUser       = "user"
+	StatsRowClient     = "client"
+	StatsRowStack      = "stack"
+	StatsRowRemoteHost = "remote_host"
+	StatsRowProfile    = "profile"
 	// StatsRowUnknown 是无法映射到用户的用户计数，例如删除前未采集完的计数和占位用户。
 	StatsRowUnknown = "unknown"
 	// StatsRowRelay 是 edge stack 中未归属到用户、经 relay 入站进入的流量，主要来自 auto stack 的转发。
@@ -50,7 +53,7 @@ type TrafficStatsQuery struct {
 
 // TrafficStatsRow 是统计结果中的一行。Series 只在需要绘制趋势时返回，与 TrafficStats.Buckets 一一对应。
 type TrafficStatsRow struct {
-	Kind    string `json:"kind" enum:"total,user,stack,profile,unknown,relay,shared"`
+	Kind    string `json:"kind" enum:"total,user,client,stack,remote_host,profile,unknown,relay,shared"`
 	ID      int64  `json:"id"`
 	Name    string `json:"name"`
 	Deleted bool   `json:"deleted"`
@@ -129,15 +132,17 @@ func (s *statsSeries) total() traffic.Bytes {
 	return out
 }
 
-// trafficDirectory 解析统计对象的名字：当前存在的用户和 stack 取当前名字，已删除的取最后一次保存的名字。
+// trafficDirectory 解析统计对象的名字：当前存在的用户、stack 和远端主机取当前名字，已删除的取最后一次保存的名字。
 type trafficDirectory struct {
-	users    map[int64]string
-	userIDs  []int64
-	stacks   map[int64]string
-	stackIDs []int64
-	roles    map[int64]string
-	profiles map[int64]map[int64]string
-	archive  map[string]map[int64]string
+	users         map[int64]string
+	userIDs       []int64
+	stacks        map[int64]string
+	stackIDs      []int64
+	remoteHosts   map[int64]string
+	remoteHostIDs []int64
+	roles         map[int64]string
+	profiles      map[int64]map[int64]string
+	archive       map[string]map[int64]string
 }
 
 func (s *Service) trafficDirectory(ctx context.Context) (*trafficDirectory, error) {
@@ -154,8 +159,9 @@ func (s *Service) trafficDirectory(ctx context.Context) (*trafficDirectory, erro
 		return nil, err
 	}
 	dir := &trafficDirectory{
-		users: map[int64]string{}, stacks: map[int64]string{}, roles: map[int64]string{}, profiles: map[int64]map[int64]string{},
-		archive: map[string]map[int64]string{"user": {}, "stack": {}},
+		users: map[int64]string{}, stacks: map[int64]string{}, remoteHosts: map[int64]string{},
+		roles: map[int64]string{}, profiles: map[int64]map[int64]string{},
+		archive: map[string]map[int64]string{"user": {}, "stack": {}, "remote_host": {}},
 	}
 	for _, name := range names {
 		if dir.archive[name.Kind] != nil {
@@ -163,6 +169,9 @@ func (s *Service) trafficDirectory(ctx context.Context) (*trafficDirectory, erro
 		}
 		if name.Kind == "stack" {
 			dir.roles[name.ID] = name.Role
+		}
+		if name.Kind == "remote_host" {
+			dir.roles[-name.ID] = name.Role
 		}
 	}
 	for _, user := range doc.Users {
@@ -179,6 +188,11 @@ func (s *Service) trafficDirectory(ctx context.Context) (*trafficDirectory, erro
 		dir.stackIDs = append(dir.stackIDs, stack.ID)
 		dir.roles[stack.ID] = stack.Role
 	}
+	for _, host := range doc.RemoteHosts {
+		dir.remoteHosts[host.ID] = host.Name
+		dir.remoteHostIDs = append(dir.remoteHostIDs, host.ID)
+		dir.roles[-host.ID] = host.Protocol
+	}
 	return dir, nil
 }
 
@@ -192,7 +206,20 @@ func (d *trafficDirectory) user(id int64) (string, bool) {
 	return "#" + strconv.FormatInt(id, 10), true
 }
 
+func (d *trafficDirectory) remoteHost(id int64) (string, bool) {
+	if name, ok := d.remoteHosts[id]; ok {
+		return name, false
+	}
+	if name, ok := d.archive["remote_host"][id]; ok {
+		return name, true
+	}
+	return "远端主机 #" + strconv.FormatInt(id, 10), true
+}
+
 func (d *trafficDirectory) stack(id int64) (string, bool) {
+	if id < 0 {
+		return d.remoteHost(-id)
+	}
 	if name, ok := d.stacks[id]; ok {
 		return name, false
 	}
@@ -224,6 +251,11 @@ func (d *trafficDirectory) userRow(id int64) TrafficStatsRow {
 }
 
 func (d *trafficDirectory) stackRow(id int64) TrafficStatsRow {
+	if id < 0 {
+		hostID := -id
+		name, deleted := d.remoteHost(hostID)
+		return TrafficStatsRow{Kind: StatsRowRemoteHost, ID: hostID, Name: name, Deleted: deleted, Role: d.roles[id], Children: []TrafficStatsRow{}, Profiles: []TrafficStatsRow{}}
+	}
 	name, deleted := d.stack(id)
 	return TrafficStatsRow{Kind: StatsRowStack, ID: id, Name: name, Deleted: deleted, Role: d.roles[id], Children: []TrafficStatsRow{}, Profiles: []TrafficStatsRow{}}
 }
@@ -509,10 +541,14 @@ func (s *Service) TrafficStats(ctx context.Context, query TrafficStatsQuery) (*T
 	}
 	minuteDays := settings.Traffic.RetentionMinuteDays
 	out.PeakAvailable = minuteDays <= 0 || !from.Before(now.AddDate(0, 0, -minuteDays))
-	if query.View == StatsViewStack {
+	switch query.View {
+	case StatsViewStack:
 		out.SeriesDetail = len(query.Stacks) == 1
 		err = s.stackStats(ctx, settings, dir, query, out, index)
-	} else {
+	case StatsViewRemoteHost:
+		out.SeriesDetail = len(query.Stacks) == 1
+		err = s.remoteHostStats(ctx, settings, dir, query, out, index)
+	default:
 		out.SeriesDetail = len(query.Users) == 1
 		err = s.userStats(ctx, settings, dir, query, out, index)
 	}
@@ -656,6 +692,9 @@ func (s *Service) stackStats(ctx context.Context, settings configdoc.Settings, d
 		}
 	}
 	err := s.statsRows(ctx, out.Level, traffic.ScopeUser, out.From, out.To, query.Stacks, index, func(stackID int64, subject string, bucket int, bytes traffic.Bytes) {
+		if stackID <= 0 {
+			return
+		}
 		id, _ := subjectUserID(subject)
 		if byUsers && !wanted[id] {
 			return
@@ -674,6 +713,9 @@ func (s *Service) stackStats(ctx context.Context, settings configdoc.Settings, d
 	}
 	if !byUsers {
 		err = s.statsRows(ctx, out.Level, traffic.ScopeInbound, out.From, out.To, query.Stacks, index, func(stackID int64, subject string, bucket int, bytes traffic.Bytes) {
+			if stackID <= 0 {
+				return
+			}
 			agg := get(stackID)
 			agg.series.add(bucket, bytes)
 			if isRelayInbound(subject) {
@@ -724,6 +766,9 @@ func (s *Service) stackStats(ctx context.Context, settings configdoc.Settings, d
 	}
 	total := newStatsSeries(n)
 	for id, agg := range stacks {
+		if id <= 0 {
+			continue
+		}
 		row := dir.stackRow(id)
 		if row.Deleted && agg.series.total().Total() == 0 && len(agg.users) == 0 {
 			continue
@@ -773,6 +818,175 @@ func (s *Service) stackStats(ctx context.Context, settings configdoc.Settings, d
 	}
 	sortStatsRows(out.Rows)
 	out.Total = statsTotal(total, out.Rows, totalPeak)
+	return nil
+}
+
+func (s *Service) remoteHostStats(ctx context.Context, settings configdoc.Settings, dir *trafficDirectory, query TrafficStatsQuery, out *TrafficStats, index func(time.Time) (int, bool)) error {
+	n := len(out.Buckets)
+	byUsers := len(query.Users) > 0
+	wantedUsers := map[int64]bool{}
+	for _, id := range query.Users {
+		wantedUsers[id] = true
+	}
+	negStacks := make([]int64, 0, len(query.Stacks))
+	hostFilter := map[int64]bool{}
+	for _, id := range query.Stacks {
+		negStacks = append(negStacks, -id)
+		hostFilter[id] = true
+	}
+	type hostAgg struct {
+		series  *statsSeries
+		users   map[int64]*statsSeries
+		clients map[string]*statsSeries
+	}
+	hosts := map[int64]*hostAgg{}
+	get := func(hostID int64) *hostAgg {
+		if hosts[hostID] == nil {
+			hosts[hostID] = &hostAgg{series: newStatsSeries(n), users: map[int64]*statsSeries{}, clients: map[string]*statsSeries{}}
+		}
+		return hosts[hostID]
+	}
+	for _, id := range dir.remoteHostIDs {
+		if len(hostFilter) == 0 || hostFilter[id] {
+			get(id)
+		}
+	}
+	err := s.statsRows(ctx, out.Level, traffic.ScopeUser, out.From, out.To, negStacks, index, func(stackID int64, subject string, bucket int, bytes traffic.Bytes) {
+		if stackID >= 0 {
+			return
+		}
+		hostID := -stackID
+		if len(hostFilter) > 0 && !hostFilter[hostID] {
+			return
+		}
+		userID, _ := subjectUserID(subject)
+		if byUsers && !wantedUsers[userID] {
+			return
+		}
+		agg := get(hostID)
+		if agg.users[userID] == nil {
+			agg.users[userID] = newStatsSeries(n)
+		}
+		agg.users[userID].add(bucket, bytes)
+		if byUsers {
+			agg.series.add(bucket, bytes)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if !byUsers {
+		err = s.statsRows(ctx, out.Level, traffic.ScopeClient, out.From, out.To, negStacks, index, func(stackID int64, subject string, bucket int, bytes traffic.Bytes) {
+			if stackID >= 0 {
+				return
+			}
+			hostID := -stackID
+			if len(hostFilter) > 0 && !hostFilter[hostID] {
+				return
+			}
+			agg := get(hostID)
+			if agg.clients[subject] == nil {
+				agg.clients[subject] = newStatsSeries(n)
+			}
+			agg.clients[subject].add(bucket, bytes)
+		})
+		if err != nil {
+			return err
+		}
+		err = s.statsRows(ctx, out.Level, traffic.ScopeInbound, out.From, out.To, negStacks, index, func(stackID int64, _ string, bucket int, bytes traffic.Bytes) {
+			if stackID >= 0 {
+				return
+			}
+			hostID := -stackID
+			if len(hostFilter) > 0 && !hostFilter[hostID] {
+				return
+			}
+			agg := get(hostID)
+			agg.series.add(bucket, bytes)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	scope := traffic.ScopeInbound
+	if byUsers {
+		scope = traffic.ScopeUser
+	}
+	var previous map[int64]traffic.Bytes
+	if query.Compare {
+		sums, err := s.sumTraffic(ctx, settings, scope, out.PreviousFrom, out.PreviousTo, negStacks)
+		if err != nil {
+			return err
+		}
+		previous = map[int64]traffic.Bytes{}
+		for key, bytes := range sums {
+			if key.StackID >= 0 {
+				continue
+			}
+			if id, _ := subjectUserID(key.Subject); byUsers && !wantedUsers[id] {
+				continue
+			}
+			value := previous[-key.StackID]
+			value.Add(bytes)
+			previous[-key.StackID] = value
+		}
+	}
+	total := newStatsSeries(n)
+	for hostID, agg := range hosts {
+		name, deleted := dir.remoteHost(hostID)
+		if deleted && agg.series.total().Total() == 0 && len(agg.users) == 0 && len(agg.clients) == 0 {
+			continue
+		}
+		row := TrafficStatsRow{
+			Kind: StatsRowRemoteHost, ID: hostID, Name: name, Deleted: deleted, Role: dir.roles[-hostID],
+			Bytes: agg.series.total(), SeriesUp: agg.series.up, SeriesDown: agg.series.down,
+			Children: []TrafficStatsRow{}, Profiles: []TrafficStatsRow{},
+		}
+		total.addSeries(agg.series)
+		if previous != nil {
+			val := previous[hostID]
+			row.Previous = &val
+		}
+		attributed := newStatsSeries(n)
+		for userID, series := range agg.users {
+			attributed.addSeries(series)
+			child := dir.userRow(userID)
+			child.Bytes = series.total()
+			if out.SeriesDetail {
+				child.SeriesUp, child.SeriesDown = series.up, series.down
+			}
+			row.Children = append(row.Children, child)
+		}
+		for email, series := range agg.clients {
+			attributed.addSeries(series)
+			child := TrafficStatsRow{
+				Kind: StatsRowClient, Name: email, Bytes: series.total(),
+				Children: []TrafficStatsRow{}, Profiles: []TrafficStatsRow{},
+			}
+			if out.SeriesDetail {
+				child.SeriesUp, child.SeriesDown = series.up, series.down
+			}
+			row.Children = append(row.Children, child)
+		}
+		sortStatsRows(row.Children)
+		if !byUsers {
+			rest := newStatsSeries(n)
+			for i := 0; i < n; i++ {
+				rest.up[i] = max(agg.series.up[i]-attributed.up[i], 0)
+				rest.down[i] = max(agg.series.down[i]-attributed.down[i], 0)
+			}
+			if rest.total().Total() > 0 {
+				child := TrafficStatsRow{Kind: StatsRowShared, Name: "未归属流量", Bytes: rest.total(), Children: []TrafficStatsRow{}, Profiles: []TrafficStatsRow{}}
+				if out.SeriesDetail {
+					child.SeriesUp, child.SeriesDown = rest.up, rest.down
+				}
+				row.Children = append(row.Children, child)
+			}
+		}
+		out.Rows = append(out.Rows, row)
+	}
+	sortStatsRows(out.Rows)
+	out.Total = statsTotal(total, out.Rows, nil)
 	return nil
 }
 
@@ -973,8 +1187,11 @@ func (s *Service) TrafficStatsCSV(result *TrafficStats) []byte {
 		loc = time.UTC
 	}
 	object := "用户"
-	if result.View == StatsViewStack {
+	switch result.View {
+	case StatsViewStack:
 		object = "Stack"
+	case StatsViewRemoteHost:
+		object = "远端主机"
 	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "\xef\xbb\xbf时间,%s,上行字节,下行字节,合计字节\r\n", object)

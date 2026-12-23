@@ -4,7 +4,6 @@ package subpublish
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,20 +15,14 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"proxystack-web/internal/sshutil"
 )
 
 const (
-	tcpTimeout       = 5 * time.Second
-	handshakeTimeout = 10 * time.Second
 	probeTimeout     = 20 * time.Second
 	maxResponseBytes = 1 << 20
 )
-
-var hostKeyAlgorithms = map[string][]string{
-	ssh.KeyAlgoED25519:  {ssh.KeyAlgoED25519},
-	ssh.KeyAlgoECDSA256: {ssh.KeyAlgoECDSA256},
-	ssh.KeyAlgoRSA:      {ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256},
-}
 
 // Identity 是管理端用于登录订阅端的 SSH 客户端身份。
 type Identity struct {
@@ -49,12 +42,7 @@ type Target struct {
 }
 
 // Stage 是连接测试的一个阶段。
-type Stage struct {
-	Name       string `json:"name"`
-	Status     string `json:"status" enum:"succeeded,failed,skipped"`
-	DurationMS int64  `json:"duration_ms"`
-	Message    string `json:"message"`
-}
+type Stage = sshutil.Stage
 
 // SourceHealth 是订阅端健康检查中的来源状态。
 type SourceHealth struct {
@@ -91,103 +79,45 @@ type Client interface {
 // SSHClient 使用 golang.org/x/crypto/ssh 建立按需正向转发。
 type SSHClient struct{}
 
-type sshConnection struct {
-	client *ssh.Client
-	tcp    net.Conn
-}
+type sshConnection = sshutil.Conn
 
 // SupportedHostKeyType 报告管理端是否支持该 SSH Host Key 公钥类型。
 func SupportedHostKeyType(keyType string) bool {
-	_, ok := hostKeyAlgorithms[keyType]
-	return ok
-}
-
-func (c *sshConnection) Close() {
-	if c.client != nil {
-		_ = c.client.Close()
-	}
-	if c.tcp != nil {
-		_ = c.tcp.Close()
-	}
-}
-
-func signer(identity Identity) (ssh.Signer, error) {
-	if len(identity.Seed) != ed25519.SeedSize {
-		return nil, errors.New("SSH identity is not configured")
-	}
-	return ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(identity.Seed))
+	return sshutil.SupportedHostKeyType(keyType)
 }
 
 func sshAddress(target Target) string {
-	return net.JoinHostPort(target.SSHHost, strconv.Itoa(target.SSHPort))
+	return target.sshEndpoint().Address()
 }
 
 func remoteAddress(target Target) string {
 	return net.JoinHostPort("127.0.0.1", strconv.Itoa(target.RemotePort))
 }
 
-func connect(ctx context.Context, identity Identity, target Target, stages *[]Stage) (*sshConnection, error) {
-	sshSigner, err := signer(identity)
-	if err != nil {
-		return nil, err
+func (t Target) sshEndpoint() sshutil.Endpoint {
+	return sshutil.Endpoint{
+		SSHHost:            t.SSHHost,
+		SSHPort:            t.SSHPort,
+		SSHUser:            t.SSHUser,
+		HostKeyAlgorithm:   t.HostKeyAlgorithm,
+		HostKeyFingerprint: t.HostKeyFingerprint,
 	}
-	algorithms, ok := hostKeyAlgorithms[target.HostKeyAlgorithm]
-	if !ok {
-		return nil, errors.New("unsupported SSH host key algorithm")
-	}
+}
 
-	started := time.Now()
-	tcp, err := (&net.Dialer{Timeout: tcpTimeout}).DialContext(ctx, "tcp", sshAddress(target))
-	if err != nil {
-		*stages = append(*stages, failedStage("tcp", started, "SSH TCP connection failed"))
-		return nil, errors.New("SSH TCP connection failed")
-	}
-	*stages = append(*stages, succeededStage("tcp", started, "SSH TCP connection established"))
-
-	verifiedHostKey := false
-	config := &ssh.ClientConfig{
-		User:              target.SSHUser,
-		Auth:              []ssh.AuthMethod{ssh.PublicKeys(sshSigner)},
-		Timeout:           handshakeTimeout,
-		HostKeyAlgorithms: append([]string(nil), algorithms...),
-		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			if key.Type() != target.HostKeyAlgorithm || ssh.FingerprintSHA256(key) != target.HostKeyFingerprint {
-				return errors.New("SSH host key does not match the configured fingerprint")
-			}
-			verifiedHostKey = true
-			return nil
-		},
-	}
-	_ = tcp.SetDeadline(time.Now().Add(handshakeTimeout))
-	handshakeStarted := time.Now()
-	conn, chans, reqs, err := ssh.NewClientConn(tcp, sshAddress(target), config)
-	_ = tcp.SetDeadline(time.Time{})
-	if err != nil {
-		_ = tcp.Close()
-		if !verifiedHostKey {
-			*stages = append(*stages, failedStage("host_key", handshakeStarted, "SSH host key verification failed"))
-			*stages = append(*stages, skippedStage("ssh_auth", "SSH authentication was not attempted"))
-			return nil, errors.New("SSH host key verification failed")
-		}
-		*stages = append(*stages, succeededStage("host_key", handshakeStarted, "SSH host key verified"))
-		*stages = append(*stages, failedStage("ssh_auth", handshakeStarted, "SSH public key authentication failed"))
-		return nil, errors.New("SSH public key authentication failed")
-	}
-	*stages = append(*stages, succeededStage("host_key", handshakeStarted, "SSH host key verified"))
-	*stages = append(*stages, succeededStage("ssh_auth", handshakeStarted, "SSH public key authentication succeeded"))
-	return &sshConnection{client: ssh.NewClient(conn, chans, reqs), tcp: tcp}, nil
+func connect(ctx context.Context, identity Identity, target Target, stages *[]Stage) (*sshutil.Conn, error) {
+	return sshutil.Connect(ctx, sshutil.Identity{Seed: identity.Seed}, target.sshEndpoint(), stages)
 }
 
 func succeededStage(name string, started time.Time, message string) Stage {
-	return Stage{Name: name, Status: "succeeded", DurationMS: time.Since(started).Milliseconds(), Message: message}
+	return sshutil.SucceededStage(name, started, message)
 }
 
 func failedStage(name string, started time.Time, message string) Stage {
-	return Stage{Name: name, Status: "failed", DurationMS: time.Since(started).Milliseconds(), Message: message}
+	return sshutil.FailedStage(name, started, message)
 }
 
 func skippedStage(name, message string) Stage {
-	return Stage{Name: name, Status: "skipped", Message: message}
+	return sshutil.SkippedStage(name, message)
 }
 
 func targetHTTPClient(client *ssh.Client, target Target, timeout time.Duration) *http.Client {
@@ -251,7 +181,7 @@ func (SSHClient) Probe(ctx context.Context, identity Identity, target Target) (*
 	defer connection.Close()
 
 	started := time.Now()
-	forward, err := connection.client.DialContext(ctx, "tcp", remoteAddress(target))
+	forward, err := connection.Client.DialContext(ctx, "tcp", remoteAddress(target))
 	if err != nil {
 		result.Stages = append(result.Stages, failedStage("forward", started, "SSH port forwarding failed"))
 		result.Stages = append(result.Stages, skippedStage("health", "Subscription health check was not attempted"))
@@ -261,7 +191,7 @@ func (SSHClient) Probe(ctx context.Context, identity Identity, target Target) (*
 	_ = forward.Close()
 	result.Stages = append(result.Stages, succeededStage("forward", started, "SSH port forwarding succeeded"))
 
-	client := targetHTTPClient(connection.client, target, probeTimeout)
+	client := targetHTTPClient(connection.Client, target, probeTimeout)
 	healthStarted := time.Now()
 	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, endpoint(target, "/health"), nil)
 	response, err := client.Do(request)
@@ -321,7 +251,7 @@ func (SSHClient) Deliver(ctx context.Context, identity Identity, target Target, 
 	request, _ := http.NewRequestWithContext(ctx, http.MethodPost, endpoint(target, "/api/v1/subscription-bundles/import"), bytes.NewReader(bundle))
 	request.Header.Set("Authorization", "Bearer "+target.Secret)
 	request.Header.Set("Content-Type", "application/octet-stream")
-	response, err := targetHTTPClient(connection.client, target, 0).Do(request)
+	response, err := targetHTTPClient(connection.Client, target, 0).Do(request)
 	if err != nil {
 		return nil, errors.New("subscription bundle delivery failed")
 	}

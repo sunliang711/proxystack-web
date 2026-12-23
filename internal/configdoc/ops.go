@@ -28,6 +28,30 @@ func RenameUser(doc *Document, oldName, newName string) {
 			doc.ManualNodes[index].User = newName
 		}
 	}
+	for index := range doc.RemoteHosts {
+		for refIndex := range doc.RemoteHosts[index].Users {
+			if doc.RemoteHosts[index].Users[refIndex].User == oldName {
+				doc.RemoteHosts[index].Users[refIndex].User = newName
+			}
+		}
+	}
+	forEachUpstream(doc, func(upstream *Upstream) {
+		if upstream.IsRemoteHostReference() && upstream.User == oldName {
+			upstream.User = newName
+		}
+	})
+	for index := range doc.RemoteHosts {
+		for refIndex := range doc.RemoteHosts[index].Users {
+			if doc.RemoteHosts[index].Users[refIndex].User == oldName {
+				doc.RemoteHosts[index].Users[refIndex].User = newName
+			}
+		}
+	}
+	forEachUpstream(doc, func(upstream *Upstream) {
+		if upstream.IsRemoteHostReference() && upstream.User == oldName {
+			upstream.User = newName
+		}
+	})
 	for index := range doc.Stacks {
 		for position, user := range doc.Stacks[index].DirectUsers {
 			if user == oldName {
@@ -61,7 +85,17 @@ func RenameProfile(doc *Document, user, oldName, newName string) {
 		if upstream.IsInboundReference() && upstream.User == user && upstream.Profile == oldName {
 			upstream.Profile = newName
 		}
+		if upstream.IsRemoteHostReference() && upstream.User == user && upstream.Profile == oldName {
+			upstream.Profile = newName
+		}
 	})
+	for index := range doc.RemoteHosts {
+		for refIndex := range doc.RemoteHosts[index].Users {
+			if doc.RemoteHosts[index].Users[refIndex].User == user && doc.RemoteHosts[index].Users[refIndex].Profile == oldName {
+				doc.RemoteHosts[index].Users[refIndex].Profile = newName
+			}
+		}
+	}
 }
 
 // RemoveProfileRefs 把引用已删除档案的入站改回 default 档案。
@@ -75,18 +109,33 @@ func RemoveProfileRefs(doc *Document, user, profile string) {
 		if upstream.IsInboundReference() && upstream.User == user && upstream.Profile == profile {
 			upstream.Profile = ""
 		}
+		if upstream.IsRemoteHostReference() && upstream.User == user && upstream.Profile == profile {
+			upstream.Profile = ""
+		}
 	})
+	for index := range doc.RemoteHosts {
+		for refIndex := range doc.RemoteHosts[index].Users {
+			if doc.RemoteHosts[index].Users[refIndex].User == user && doc.RemoteHosts[index].Users[refIndex].Profile == profile {
+				doc.RemoteHosts[index].Users[refIndex].Profile = ""
+			}
+		}
+	}
 }
 
 // RemoveUserRefs 删除全部入站对 user 的引用。
 func RemoveUserRefs(doc *Document, user string) {
 	// Clear the selected connection identity alongside the target inbound's user references.
 	forEachUpstream(doc, func(upstream *Upstream) {
-		if upstream.IsInboundReference() && upstream.User == user {
+		if (upstream.IsInboundReference() || upstream.IsRemoteHostReference()) && upstream.User == user {
 			upstream.User = ""
 			upstream.Profile = ""
 		}
 	})
+	for index := range doc.RemoteHosts {
+		doc.RemoteHosts[index].Users = slices.DeleteFunc(doc.RemoteHosts[index].Users, func(ref UserRef) bool {
+			return ref.User == user
+		})
+	}
 	for stackIndex := range doc.Stacks {
 		doc.Stacks[stackIndex].DirectUsers = slices.DeleteFunc(doc.Stacks[stackIndex].DirectUsers, func(name string) bool { return name == user })
 		doc.Stacks[stackIndex].DirectOverrides = slices.DeleteFunc(doc.Stacks[stackIndex].DirectOverrides, func(override DirectOverride) bool {
@@ -161,6 +210,18 @@ func RenameInbound(doc *Document, stack, oldName, newName string) {
 	forEachUpstream(doc, func(upstream *Upstream) {
 		if upstream.IsInboundReference() && upstream.Stack == stack && upstream.Inbound == oldName {
 			upstream.Inbound = newName
+		}
+	})
+}
+
+// RenameRemoteHost 把引用 oldName 远端主机的上游同步为 newName。
+func RenameRemoteHost(doc *Document, oldName, newName string) {
+	if oldName == newName {
+		return
+	}
+	forEachUpstream(doc, func(upstream *Upstream) {
+		if upstream.IsRemoteHostReference() && upstream.RemoteHost == oldName {
+			upstream.RemoteHost = newName
 		}
 	})
 }

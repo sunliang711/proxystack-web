@@ -10,7 +10,7 @@ func IsInboundUpstreamType(kind string) bool {
 // SupportsInboundUpstream reports which Xray protocols can become Mihomo proxies.
 func SupportsInboundUpstream(protocol string) bool {
 	switch protocol {
-	case "socks5", "http", "vmess", "shadowsocks":
+	case "socks5", "http", "vmess", "vless", "shadowsocks":
 		return true
 	default:
 		return false
@@ -28,7 +28,7 @@ func (c ClashUpstream) SelectInboundUser(inbound Inbound) (InboundUser, error) {
 	}
 	if inbound.Protocol == "socks5" || inbound.Protocol == "http" {
 		if c.User != "" || c.Profile != "" {
-			return InboundUser{}, fmt.Errorf("user/profile selection is only supported for vmess/shadowsocks references")
+			return InboundUser{}, fmt.Errorf("user/profile selection is only supported for vmess/vless/shadowsocks references")
 		}
 		return InboundUser{}, nil
 	}

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, h, ref } from 'vue'
+import { computed, h, ref, watch } from 'vue'
 import {
   NAlert, NButton, NCollapse, NCollapseItem, NDataTable, NDrawer, NDrawerContent, NDynamicInput, NForm, NFormItem, NInput,
   NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSpace, NSwitch, NTag, NText, type DataTableColumns,
 } from 'naive-ui'
-import { fieldState, hasErrorsUnder, type FormErrors, type Schemas } from '../../api/client'
+import { api, fieldState, hasErrorsUnder, type FormErrors, type Schemas } from '../../api/client'
 import PortInput from '../../components/PortInput.vue'
 import SecretInput from '../../components/SecretInput.vue'
 import TemplateInput from '../../components/TemplateInput.vue'
@@ -61,7 +61,9 @@ const rows = computed(() => props.stack.xray.inbounds.map((inbound, index) => ({
 function blank(): Inbound {
   return {
     name: '', protocol: 'vmess', listen: '0.0.0.0', port: 0, sub: false, udp: true, network: 'raw', ws_path: '',
-    ws_headers: {}, grpc_service_name: '', method: '', password: '', auth_type: '', auth_username: '', auth_password: '',
+    ws_headers: {}, grpc_service_name: '', flow: '', security: '', reality_dest: '', reality_server_names: [],
+    reality_private_key: '', reality_public_key: '', reality_short_ids: [], reality_fingerprint: 'chrome',
+    method: '', password: '', auth_type: '', auth_username: '', auth_password: '',
     users: props.users.map((u) => ({ user: u.name, profile: '', remark: '', display_template: '', tag: '' })),
     server: '', remark: '', display_template: '', region: '', tag: '',
   }
@@ -169,9 +171,54 @@ const headers = computed({
   },
 })
 
-const isUserProtocol = computed(() => ['vmess', 'shadowsocks'].includes(editing.value?.draft.protocol ?? ''))
+const isUserProtocol = computed(() => ['vmess', 'vless', 'shadowsocks'].includes(editing.value?.draft.protocol ?? ''))
 const isAuthProtocol = computed(() => ['socks5', 'http'].includes(editing.value?.draft.protocol ?? ''))
 const showUsers = computed(() => isUserProtocol.value || (isAuthProtocol.value && editing.value?.draft.sub))
+
+const generatingReality = ref(false)
+watch(
+  () => editing.value?.draft.protocol,
+  (protocol) => {
+    const draft = editing.value?.draft
+    if (!draft || protocol !== 'vless') return
+    if (!draft.security) draft.security = 'reality'
+    if (!draft.flow) draft.flow = 'xtls-rprx-vision'
+    if (!draft.reality_fingerprint) draft.reality_fingerprint = 'chrome'
+    if (!draft.reality_dest) draft.reality_dest = 'www.microsoft.com:443'
+    if (!draft.reality_server_names?.length) draft.reality_server_names = ['www.microsoft.com']
+  },
+)
+const realityServerNamesText = computed({
+  get: () => (editing.value?.draft.reality_server_names ?? []).join(', '),
+  set: (value: string) => {
+    if (!editing.value) return
+    editing.value.draft.reality_server_names = value.split(',').map((item) => item.trim()).filter(Boolean)
+  },
+})
+const realityShortIdsText = computed({
+  get: () => (editing.value?.draft.reality_short_ids ?? []).join(', '),
+  set: (value: string) => {
+    if (!editing.value) return
+    editing.value.draft.reality_short_ids = value.split(',').map((item) => item.trim()).filter(Boolean)
+  },
+})
+async function generateRealityKeys() {
+  if (!editing.value || generatingReality.value) return
+  generatingReality.value = true
+  try {
+    const { data } = await api.POST('/api/crypto/reality-keypair')
+    if (data && editing.value) {
+      editing.value.draft.security = 'reality'
+      editing.value.draft.reality_private_key = data.private_key
+      editing.value.draft.reality_public_key = data.public_key
+      if (!editing.value.draft.reality_short_ids?.length) {
+        editing.value.draft.reality_short_ids = [data.short_id]
+      }
+    }
+  } finally {
+    generatingReality.value = false
+  }
+}
 </script>
 
 <template>
@@ -256,6 +303,36 @@ const showUsers = computed(() => isUserProtocol.value || (isAuthProtocol.value &
               <SecretInput v-model:value="editing.draft.auth_password" :generate="() => randomString(24)" :reveal="reveal" />
             </NFormItem>
           </template>
+        </template>
+
+        <template v-if="editing.draft.protocol === 'vless'">
+          <NFormItem label="流控 (flow)" v-bind="f('flow', 'Reality TCP 直连推荐使用 xtls-rprx-vision')">
+            <NSelect v-model:value="editing.draft.flow" clearable filterable tag :options="[{ label: 'xtls-rprx-vision', value: 'xtls-rprx-vision' }]" />
+          </NFormItem>
+          <NFormItem label="安全协议" v-bind="f('security')">
+            <NSelect v-model:value="editing.draft.security" :options="[{ label: 'REALITY', value: 'reality' }]" />
+          </NFormItem>
+          <NFormItem label="Reality Dest" v-bind="f('reality_dest', '回落目标，例如 www.microsoft.com:443')">
+            <NInput v-model:value="editing.draft.reality_dest" placeholder="www.microsoft.com:443" />
+          </NFormItem>
+          <NFormItem label="Server Names" v-bind="f('reality_server_names', '允许的 SNI 列表，逗号分隔；订阅客户端默认取第一个')">
+            <NInput v-model:value="realityServerNamesText" placeholder="www.microsoft.com" />
+          </NFormItem>
+          <NFormItem label="Private Key" v-bind="f('reality_private_key')">
+            <NSpace vertical style="width: 100%" :size="6">
+              <SecretInput v-model:value="editing.draft.reality_private_key" :reveal="reveal" />
+              <NButton size="small" :loading="generatingReality" @click="generateRealityKeys">生成 Reality 密钥对</NButton>
+            </NSpace>
+          </NFormItem>
+          <NFormItem label="Public Key" v-bind="f('reality_public_key', '下发给客户端订阅的公钥，应与 Private Key 配对')">
+            <NInput v-model:value="editing.draft.reality_public_key" placeholder="由生成按钮自动填充" />
+          </NFormItem>
+          <NFormItem label="Short IDs" v-bind="f('reality_short_ids', '十六进制 ShortID 列表，逗号分隔（如 0123abcd）')">
+            <NInput v-model:value="realityShortIdsText" placeholder="留空仅接受空 shortId" />
+          </NFormItem>
+          <NFormItem label="Fingerprint" v-bind="f('reality_fingerprint', 'uTLS 指纹，默认 chrome')">
+            <NSelect v-model:value="editing.draft.reality_fingerprint" clearable filterable tag :options="['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', 'random'].map((v) => ({ label: v, value: v }))" />
+          </NFormItem>
         </template>
 
         <template v-if="showUsers">

@@ -17,9 +17,10 @@ type UserLivePoint struct {
 	Stacks map[string]traffic.Bytes `json:"stacks"`
 }
 
-// StackDailyUsage 是用户在一个 stack 上的今日用量和最近 30 天趋势。
+// StackDailyUsage 是用户在一个 stack 或远端主机上的今日用量和最近 30 天趋势。
 type StackDailyUsage struct {
 	StackID int64         `json:"stack_id"`
+	Kind    string        `json:"kind" enum:"stack,remote_host"`
 	Stack   string        `json:"stack"`
 	Today   traffic.Bytes `json:"today"`
 	Recent  traffic.Bytes `json:"recent"`
@@ -28,16 +29,29 @@ type StackDailyUsage struct {
 
 func stackNames(ctx context.Context, q *dbq.Queries) (map[int64]string, error) {
 	rows, err := q.ListStacks(ctx)
+	if err != nil {
+		return nil, err
+	}
 	names := make(map[int64]string, len(rows))
 	for _, row := range rows {
 		names[row.ID] = row.Name
 	}
-	return names, err
+	remoteRows, err := q.ListRemoteHosts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range remoteRows {
+		names[-row.ID] = row.Name
+	}
+	return names, nil
 }
 
 func stackName(names map[int64]string, id int64) string {
 	if name, ok := names[id]; ok {
 		return name
+	}
+	if id < 0 {
+		return "已删除远端主机 #" + strconv.FormatInt(-id, 10)
 	}
 	return "已删除 Stack #" + strconv.FormatInt(id, 10)
 }
@@ -85,7 +99,13 @@ func (s *Service) userStackDaily(ctx context.Context, id int64, now time.Time, l
 	s.traffic.mu.Unlock()
 	out := make([]StackDailyUsage, 0, len(byStack))
 	for stackID, days := range byStack {
-		item := StackDailyUsage{StackID: stackID, Stack: stackName(names, stackID), Today: days[today], Daily: []DayUsage{}}
+		kind := "stack"
+		displayID := stackID
+		if stackID < 0 {
+			kind = "remote_host"
+			displayID = -stackID
+		}
+		item := StackDailyUsage{StackID: displayID, Kind: kind, Stack: stackName(names, stackID), Today: days[today], Daily: []DayUsage{}}
 		for offset := 0; offset < dailySeriesDays; offset++ {
 			day := traffic.Day(from.AddDate(0, 0, offset), loc)
 			item.Daily = append(item.Daily, DayUsage{Day: day, Bytes: days[day]})
@@ -99,18 +119,44 @@ func (s *Service) userStackDaily(ctx context.Context, id int64, now time.Time, l
 
 // TrafficOverview 是总览页的数据。
 type TrafficOverview struct {
-	Enabled             bool             `json:"enabled"`
-	FailedNotifications int64            `json:"failed_notifications"`
-	Timezone            string           `json:"timezone"`
-	Today               OverviewPeriod   `json:"today"`
-	Month               OverviewPeriod   `json:"month"`
-	Live                []LivePoint      `json:"live"`
-	TopToday            []TrafficRankRow `json:"top_today"`
-	TopMonth            []TrafficRankRow `json:"top_month"`
-	ByStack             []OverviewStack  `json:"by_stack"`
-	Stacks              []CollectStatus  `json:"stacks"`
+	Enabled             bool                 `json:"enabled"`
+	FailedNotifications int64                `json:"failed_notifications"`
+	Timezone            string               `json:"timezone"`
+	Today               OverviewPeriod       `json:"today"`
+	Month               OverviewPeriod       `json:"month"`
+	Live                []LivePoint          `json:"live"`
+	TopToday            []TrafficRankRow     `json:"top_today"`
+	TopMonth            []TrafficRankRow     `json:"top_month"`
+	ByStack             []OverviewStack      `json:"by_stack"`
+	RemoteHosts         []OverviewRemoteHost `json:"remote_hosts"`
+	Stacks              []CollectStatus      `json:"stacks"`
+	RemoteHostStatuses  []CollectStatus      `json:"remote_host_statuses"`
 	// Gaps 是最近 24 小时内的数据缺口。
 	Gaps []TrafficGap `json:"gaps"`
+}
+
+// OverviewRemoteHost 是总览中一台远端主机的今日/本月用量与独立客户端明细。
+type OverviewRemoteHost struct {
+	HostID   int64                      `json:"host_id"`
+	Name     string                     `json:"name"`
+	Protocol string                     `json:"protocol"`
+	Deleted  bool                       `json:"deleted"`
+	Today    OverviewRemoteHostPeriod   `json:"today"`
+	Month    OverviewRemoteHostPeriod   `json:"month"`
+}
+
+// OverviewRemoteHostPeriod 是远端主机在单个周期内的用量构成。
+type OverviewRemoteHostPeriod struct {
+	Total   traffic.Bytes          `json:"total"`
+	Users   traffic.Bytes          `json:"users"`
+	Clients traffic.Bytes          `json:"clients"`
+	ByClient []OverviewRemoteClient `json:"by_client"`
+}
+
+// OverviewRemoteClient 是远端主机上单个独立（野生）客户端的周期用量。
+type OverviewRemoteClient struct {
+	Email string `json:"email"`
+	traffic.Bytes
 }
 
 // OverviewPeriod 是今日或本月的合计，以及上一期同时段（昨日、上月的同等已过时长）的合计。
@@ -156,7 +202,12 @@ func (s *Service) TrafficOverviewData(ctx context.Context) (*TrafficOverview, er
 		return nil, err
 	}
 	now, loc := s.Now(), location(settings)
-	out := &TrafficOverview{Enabled: settings.Traffic.Enabled, Timezone: loc.String(), Live: []LivePoint{}, TopToday: []TrafficRankRow{}, TopMonth: []TrafficRankRow{}, ByStack: []OverviewStack{}, Stacks: []CollectStatus{}}
+	out := &TrafficOverview{
+		Enabled: settings.Traffic.Enabled, Timezone: loc.String(),
+		Live: []LivePoint{}, TopToday: []TrafficRankRow{}, TopMonth: []TrafficRankRow{},
+		ByStack: []OverviewStack{}, RemoteHosts: []OverviewRemoteHost{},
+		Stacks: []CollectStatus{}, RemoteHostStatuses: []CollectStatus{},
+	}
 	err = s.Store.InTx(ctx, func(q *dbq.Queries) (err error) {
 		out.FailedNotifications, err = q.CountFailedNotifications(ctx)
 		return err
@@ -179,16 +230,42 @@ func (s *Service) TrafficOverviewData(ctx context.Context) (*TrafficOverview, er
 	for _, id := range dir.stackIDs {
 		get(id)
 	}
+	remoteHosts := map[int64]*OverviewRemoteHost{}
+	getRemote := func(hostID int64) *OverviewRemoteHost {
+		if remoteHosts[hostID] == nil {
+			name, deleted := dir.remoteHost(hostID)
+			remoteHosts[hostID] = &OverviewRemoteHost{
+				HostID: hostID, Name: name, Protocol: dir.roles[-hostID], Deleted: deleted,
+				Today: OverviewRemoteHostPeriod{ByClient: []OverviewRemoteClient{}},
+				Month: OverviewRemoteHostPeriod{ByClient: []OverviewRemoteClient{}},
+			}
+		}
+		return remoteHosts[hostID]
+	}
+	for _, hostID := range dir.remoteHostIDs {
+		getRemote(hostID)
+	}
 	dayStart, monthStart := traffic.DayStart(now, loc), traffic.MonthStart(now, loc)
 	for _, period := range []struct {
-		target *OverviewPeriod
-		from   time.Time
-		to     time.Time
-		pick   func(*OverviewStack) *OverviewStackPeriod
-		top    *[]TrafficRankRow
+		target     *OverviewPeriod
+		from       time.Time
+		to         time.Time
+		pick       func(*OverviewStack) *OverviewStackPeriod
+		pickRemote func(*OverviewRemoteHost) *OverviewRemoteHostPeriod
+		top        *[]TrafficRankRow
 	}{
-		{&out.Today, dayStart, dayStart.AddDate(0, 0, 1), func(item *OverviewStack) *OverviewStackPeriod { return &item.Today }, &out.TopToday},
-		{&out.Month, monthStart, monthStart.AddDate(0, 1, 0), func(item *OverviewStack) *OverviewStackPeriod { return &item.Month }, &out.TopMonth},
+		{
+			&out.Today, dayStart, dayStart.AddDate(0, 0, 1),
+			func(item *OverviewStack) *OverviewStackPeriod { return &item.Today },
+			func(item *OverviewRemoteHost) *OverviewRemoteHostPeriod { return &item.Today },
+			&out.TopToday,
+		},
+		{
+			&out.Month, monthStart, monthStart.AddDate(0, 1, 0),
+			func(item *OverviewStack) *OverviewStackPeriod { return &item.Month },
+			func(item *OverviewRemoteHost) *OverviewRemoteHostPeriod { return &item.Month },
+			&out.TopMonth,
+		},
 	} {
 		period.target.From = period.from
 		period.target.PreviousFrom, period.target.PreviousTo = previousRange(period.from, period.to, now, loc)
@@ -200,8 +277,16 @@ func (s *Service) TrafficOverviewData(ctx context.Context) (*TrafficOverview, er
 		if err != nil {
 			return nil, err
 		}
+		clients, err := s.sumTraffic(ctx, settings, traffic.ScopeClient, period.from, period.to, nil)
+		if err != nil {
+			return nil, err
+		}
 		relays := map[int64]traffic.Bytes{}
 		for key, bytes := range inbound {
+			if key.StackID < 0 {
+				period.pickRemote(getRemote(-key.StackID)).Total.Add(bytes)
+				continue
+			}
 			item := period.pick(get(key.StackID))
 			item.Total.Add(bytes)
 			if isRelayInbound(key.Subject) {
@@ -212,13 +297,44 @@ func (s *Service) TrafficOverviewData(ctx context.Context) (*TrafficOverview, er
 		}
 		ranking := map[int64]traffic.Bytes{}
 		for key, bytes := range users {
-			period.pick(get(key.StackID)).Users.Add(bytes)
+			if key.StackID < 0 {
+				period.pickRemote(getRemote(-key.StackID)).Users.Add(bytes)
+			} else {
+				period.pick(get(key.StackID)).Users.Add(bytes)
+			}
 			period.target.Users.Add(bytes)
 			if id, _ := subjectUserID(key.Subject); id > 0 {
 				value := ranking[id]
 				value.Add(bytes)
 				ranking[id] = value
 			}
+		}
+		clientTotals := map[int64]map[string]traffic.Bytes{}
+		for key, bytes := range clients {
+			if key.StackID >= 0 {
+				continue
+			}
+			hostID := -key.StackID
+			period.pickRemote(getRemote(hostID)).Clients.Add(bytes)
+			if clientTotals[hostID] == nil {
+				clientTotals[hostID] = map[string]traffic.Bytes{}
+			}
+			val := clientTotals[hostID][key.Subject]
+			val.Add(bytes)
+			clientTotals[hostID][key.Subject] = val
+		}
+		for hostID, item := range remoteHosts {
+			usage := period.pickRemote(item)
+			for email, bytes := range clientTotals[hostID] {
+				usage.ByClient = append(usage.ByClient, OverviewRemoteClient{Email: email, Bytes: bytes})
+			}
+			sort.Slice(usage.ByClient, func(i, j int) bool {
+				if usage.ByClient[i].Total() != usage.ByClient[j].Total() {
+					return usage.ByClient[i].Total() > usage.ByClient[j].Total()
+				}
+				return usage.ByClient[i].Email < usage.ByClient[j].Email
+			})
+			period.target.Total.Add(usage.Total)
 		}
 		for id, item := range stacks {
 			usage := period.pick(item)
@@ -232,7 +348,7 @@ func (s *Service) TrafficOverviewData(ctx context.Context) (*TrafficOverview, er
 			return nil, err
 		}
 		for key, bytes := range previous {
-			if !dir.auto(key.StackID) {
+			if key.StackID < 0 || !dir.auto(key.StackID) {
 				period.target.Previous.Add(bytes)
 			}
 		}
@@ -254,13 +370,26 @@ func (s *Service) TrafficOverviewData(ctx context.Context) (*TrafficOverview, er
 		out.ByStack = append(out.ByStack, *item)
 	}
 	sort.Slice(out.ByStack, func(i, j int) bool { return out.ByStack[i].Stack < out.ByStack[j].Stack })
+	for _, item := range remoteHosts {
+		if item.Deleted && item.Month.Total.Total() == 0 && item.Month.Users.Total() == 0 && item.Month.Clients.Total() == 0 {
+			continue
+		}
+		out.RemoteHosts = append(out.RemoteHosts, *item)
+	}
+	sort.Slice(out.RemoteHosts, func(i, j int) bool { return out.RemoteHosts[i].Name < out.RemoteHosts[j].Name })
 	s.traffic.mu.Lock()
 	out.Live = append(out.Live, s.traffic.live...)
 	for _, status := range s.traffic.statuses {
-		out.Stacks = append(out.Stacks, status)
+		if status.StackID < 0 {
+			status.StackID = -status.StackID
+			out.RemoteHostStatuses = append(out.RemoteHostStatuses, status)
+		} else {
+			out.Stacks = append(out.Stacks, status)
+		}
 	}
 	s.traffic.mu.Unlock()
 	sort.Slice(out.Stacks, func(i, j int) bool { return out.Stacks[i].Stack < out.Stacks[j].Stack })
+	sort.Slice(out.RemoteHostStatuses, func(i, j int) bool { return out.RemoteHostStatuses[i].Stack < out.RemoteHostStatuses[j].Stack })
 	if out.Gaps, err = s.trafficGaps(ctx, dir, now.Add(-24*time.Hour), now.Add(time.Minute)); err != nil {
 		return nil, err
 	}

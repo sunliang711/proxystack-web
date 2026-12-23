@@ -136,7 +136,7 @@ func (s *Service) checkDowntime(ctx context.Context, q *dbq.Queries, now time.Ti
 			s.traffic.lastCollected[check.stackID] = last
 		}
 	}
-	ids := []int64{-1}
+	ids := []int64{0}
 	for _, check := range checks {
 		ids = append(ids, check.stackID)
 	}

@@ -97,6 +97,7 @@ user_refs: [alice]`
 // TestSupportsUserToggleCoversMultiUserProtocolsOnly 验证只有多用户协议参与启停。
 func TestSupportsUserToggleCoversMultiUserProtocolsOnly(t *testing.T) {
 	require.True(t, xray.SupportsUserToggle("vmess"))
+	require.True(t, xray.SupportsUserToggle("vless"))
 	require.True(t, xray.SupportsUserToggle("shadowsocks"))
 	require.False(t, xray.SupportsUserToggle("socks5"))
 	require.False(t, xray.SupportsUserToggle("http"))
@@ -137,4 +138,45 @@ func TestDumpsInboundUserPatchRejectsSingleAccountProtocol(t *testing.T) {
 
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "does not support user toggle")
+}
+
+// TestRenderVlessRealityInboundAndPatch 验证 vless reality 入站渲染与 adu 单用户片段。
+func TestRenderVlessRealityInboundAndPatch(t *testing.T) {
+	priv, pub, err := domain.GenerateRealityKeyPair()
+	require.NoError(t, err)
+	inbound := domain.Inbound{
+		Name:     "reality",
+		Protocol: "vless",
+		Listen:   "0.0.0.0",
+		Port:     443,
+		Network:  "tcp",
+		Flow:     "xtls-rprx-vision",
+		Security: "reality",
+		Reality: &domain.RealityConfig{
+			Dest:        "www.microsoft.com:443",
+			ServerNames: []string{"www.microsoft.com"},
+			PrivateKey:  priv,
+			PublicKey:   pub,
+			ShortIDs:    []string{"3be1be2c"},
+			Fingerprint: "chrome",
+		},
+		Users: []domain.InboundUser{
+			{User: "alice", Email: "alice.u1", UUID: "11111111-1111-4111-8111-111111111111"},
+		},
+	}
+	require.NoError(t, inbound.Validate())
+	stack := makeStack(t, "vl", noAuthSocksOutboundYAML, asListItem(socksNoAuthInboundYAML()), "")
+	stack.Xray.Inbounds = []domain.Inbound{inbound}
+	output, err := xray.DumpsConfig(makeStackSet(t, stack), "vl")
+	require.NoError(t, err)
+	require.Contains(t, output, `"protocol": "vless"`)
+	require.Contains(t, output, `"decryption": "none"`)
+	require.Contains(t, output, `"security": "reality"`)
+	require.Contains(t, output, `"flow": "xtls-rprx-vision"`)
+	require.Contains(t, output, pub)
+
+	patch, err := xray.DumpsInboundUserPatch(inbound, inbound.Users[0])
+	require.NoError(t, err)
+	require.Contains(t, patch, `"alice.u1"`)
+	require.Contains(t, patch, `"protocol": "vless"`)
 }

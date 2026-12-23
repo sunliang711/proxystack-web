@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"proxystack-web/internal/domain"
 )
 
@@ -20,7 +22,7 @@ func Compile(doc *Document) (domain.StackSet, error) {
 	}
 	set := domain.StackSet{Config: compileGlobal(settings, doc.Users)}
 	for index := range doc.Stacks {
-		stack, err := compileStack(settings, &doc.Stacks[index])
+		stack, err := compileStack(settings, doc, &doc.Stacks[index])
 		if err != nil {
 			return domain.StackSet{}, fmt.Errorf("stacks[%d]: %w", index, err)
 		}
@@ -40,6 +42,11 @@ func DisabledUsers(doc *Document) domain.DisabledUserSet {
 		for _, stack := range doc.Stacks {
 			if !user.Enabled || slices.Contains(user.PausedStacks, stack.Name) {
 				disabled.Add(stack.Name, user.Name)
+			}
+		}
+		for _, host := range doc.RemoteHosts {
+			if !user.Enabled || slices.Contains(user.PausedStacks, host.Name) {
+				disabled.Add("remote:"+host.Name, user.Name)
 			}
 		}
 	}
@@ -143,7 +150,7 @@ func compileGlobal(settings Settings, users []User) domain.GlobalConfig {
 	return config
 }
 
-func compileStack(settings Settings, stack *Stack) (domain.Stack, error) {
+func compileStack(settings Settings, doc *Document, stack *Stack) (domain.Stack, error) {
 	result := domain.Stack{
 		Name:    stack.Name,
 		Enabled: stack.Enabled,
@@ -219,6 +226,15 @@ func compileStack(settings Settings, stack *Stack) (domain.Stack, error) {
 			if err := compiled.SetRawConfig(upstream.Config.Node); err != nil {
 				return domain.Stack{}, fmt.Errorf("mihomo.upstreams[%d].config: %w", index, err)
 			}
+		case "remote-host":
+			node, err := compileRemoteHostUpstream(doc, upstream)
+			if err != nil {
+				return domain.Stack{}, fmt.Errorf("mihomo.upstreams[%d]: %w", index, err)
+			}
+			compiled.Type = "raw"
+			if err := compiled.SetRawConfig(node); err != nil {
+				return domain.Stack{}, fmt.Errorf("mihomo.upstreams[%d]: %w", index, err)
+			}
 		}
 		result.Clash.Upstreams = append(result.Clash.Upstreams, compiled)
 	}
@@ -287,6 +303,21 @@ func compileInbound(inbound Inbound) domain.Inbound {
 			result.WSOpts = &domain.WebSocketOptions{Path: inbound.WSPath, Headers: inbound.WSHeaders}
 		case "grpc":
 			result.GRPCOpts = &domain.GRPCOptions{ServiceName: inbound.GRPCServiceName}
+		}
+	case "vless":
+		result.Network = "tcp"
+		result.Flow = inbound.Flow
+		if result.Flow == "" {
+			result.Flow = "xtls-rprx-vision"
+		}
+		result.Security = "reality"
+		result.Reality = &domain.RealityConfig{
+			Dest:        inbound.RealityDest,
+			ServerNames: append([]string(nil), inbound.RealityServerNames...),
+			PrivateKey:  inbound.RealityPrivateKey,
+			PublicKey:   inbound.RealityPublicKey,
+			ShortIDs:    append([]string(nil), inbound.RealityShortIDs...),
+			Fingerprint: inbound.RealityFingerprint,
 		}
 	case "shadowsocks":
 		result.Method = inbound.Method
@@ -385,4 +416,166 @@ func inheritToEmpty(value string) string {
 
 func hostPort(host string, port int) string {
 	return host + ":" + strconv.Itoa(port)
+}
+
+func compileRemoteHostUpstream(doc *Document, upstream Upstream) (*yaml.Node, error) {
+	if doc == nil {
+		return nil, fmt.Errorf("document is required for remote-host upstream")
+	}
+	hostIdx := doc.RemoteHostByName(upstream.RemoteHost)
+	if hostIdx < 0 {
+		return nil, fmt.Errorf("remote host does not exist: %s", upstream.RemoteHost)
+	}
+	host := doc.RemoteHosts[hostIdx]
+	uuid, err := selectRemoteHostClientUUID(doc, host, upstream)
+	if err != nil {
+		return nil, err
+	}
+	str := func(v string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v} }
+	num := func(v int) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(v)} }
+	bl := func(v bool) *yaml.Node {
+		if v {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"}
+		}
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"}
+	}
+	mapping := func(kv ...*yaml.Node) *yaml.Node {
+		return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: kv}
+	}
+	switch host.Protocol {
+	case "vmess":
+		server := host.Server
+		if server == "" {
+			server = host.Domain
+		}
+		wsHost := host.Domain
+		if wsHost == "" {
+			wsHost = server
+		}
+		wsPath := host.WSPath
+		if wsPath == "" {
+			wsPath = "/vmess-websocket"
+		}
+		return mapping(
+			str("type"), str("vmess"),
+			str("server"), str(server),
+			str("port"), num(host.Port),
+			str("uuid"), str(uuid),
+			str("alterId"), num(0),
+			str("cipher"), str("auto"),
+			str("udp"), bl(true),
+			str("tls"), bl(true),
+			str("servername"), str(wsHost),
+			str("network"), str("ws"),
+			str("ws-opts"), mapping(
+				str("path"), str(wsPath),
+				str("headers"), mapping(str("Host"), str(wsHost)),
+			),
+		), nil
+	case "vless":
+		server := host.Server
+		if server == "" {
+			server = host.SSHHost
+		}
+		flow := host.Flow
+		if flow == "" {
+			flow = "xtls-rprx-vision"
+		}
+		sni := ""
+		if len(host.RealityServerNames) > 0 {
+			sni = host.RealityServerNames[0]
+		}
+		shortID := ""
+		if len(host.RealityShortIDs) > 0 {
+			shortID = host.RealityShortIDs[0]
+		}
+		fp := host.RealityFingerprint
+		if fp == "" {
+			fp = "chrome"
+		}
+		return mapping(
+			str("type"), str("vless"),
+			str("server"), str(server),
+			str("port"), num(host.Port),
+			str("uuid"), str(uuid),
+			str("network"), str("tcp"),
+			str("udp"), bl(true),
+			str("tls"), bl(true),
+			str("flow"), str(flow),
+			str("servername"), str(sni),
+			str("client-fingerprint"), str(fp),
+			str("reality-opts"), mapping(
+				str("public-key"), str(host.RealityPublicKey),
+				str("short-id"), str(shortID),
+			),
+		), nil
+	default:
+		return nil, fmt.Errorf("unsupported remote host protocol: %s", host.Protocol)
+	}
+}
+
+func selectRemoteHostClientUUID(doc *Document, host RemoteHost, upstream Upstream) (string, error) {
+	if upstream.RemoteClient != "" {
+		for _, c := range host.Clients {
+			if c.Email == upstream.RemoteClient && c.Enabled {
+				return c.UUID, nil
+			}
+		}
+		return "", fmt.Errorf("enabled standalone client %q not found on remote host %s", upstream.RemoteClient, host.Name)
+	}
+	if upstream.User != "" {
+		profile := upstream.Profile
+		if profile == "" {
+			profile = DefaultProfile
+		}
+		for _, ref := range host.Users {
+			refProfile := ref.Profile
+			if refProfile == "" {
+				refProfile = DefaultProfile
+			}
+			if ref.User == upstream.User && refProfile == profile {
+				return lookupUserUUID(doc, ref.User, profile)
+			}
+		}
+		return "", fmt.Errorf("user %s/%s not attached to remote host %s", upstream.User, profile, host.Name)
+	}
+	if len(host.Users) == 1 && countEnabledRemoteClients(host.Clients) == 0 {
+		ref := host.Users[0]
+		return lookupUserUUID(doc, ref.User, ref.Profile)
+	}
+	if len(host.Users) == 0 && countEnabledRemoteClients(host.Clients) == 1 {
+		for _, c := range host.Clients {
+			if c.Enabled {
+				return c.UUID, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("select a user or standalone client for remote host %s", host.Name)
+}
+
+func countEnabledRemoteClients(clients []RemoteHostClient) int {
+	n := 0
+	for _, c := range clients {
+		if c.Enabled {
+			n++
+		}
+	}
+	return n
+}
+
+func lookupUserUUID(doc *Document, userName, profileName string) (string, error) {
+	idx := doc.UserByName(userName)
+	if idx < 0 {
+		return "", fmt.Errorf("user does not exist: %s", userName)
+	}
+	user := doc.Users[idx]
+	if profileName == "" || profileName == DefaultProfile {
+		return user.UUID, nil
+	}
+	for _, p := range user.Profiles {
+		if p.Name == profileName {
+			return p.UUID, nil
+		}
+	}
+	return "", fmt.Errorf("profile does not exist: %s/%s", userName, profileName)
 }

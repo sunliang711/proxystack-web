@@ -14,6 +14,7 @@ import (
 // 统计维度。
 const (
 	ScopeUser     = "user"
+	ScopeClient   = "client"
 	ScopeInbound  = "inbound"
 	ScopeOutbound = "outbound"
 )
@@ -60,6 +61,11 @@ type Delta struct {
 // inbound>>>TAG>>>traffic>>>downlink、outbound>>>TAG>>>traffic>>>uplink。
 // known 判断用户 ID 是否存在；已删除用户和占位用户的计数归入 unknown。
 func Parse(stackID int64, stats []xrayapi.Stat, known func(userID int64) bool) Delta {
+	return ParseWithStandalone(stackID, stats, known, nil)
+}
+
+// ParseWithStandalone 解析实例计数，并把已知的独立（野生）客户端归入 ScopeClient。
+func ParseWithStandalone(stackID int64, stats []xrayapi.Stat, known func(userID int64) bool, standalone func(email string) bool) Delta {
 	delta := Delta{Details: map[Key]Bytes{}, Users: map[int64]Bytes{}}
 	for _, stat := range stats {
 		parts := strings.Split(stat.Name, ">>>")
@@ -88,14 +94,18 @@ func Parse(stackID int64, stats []xrayapi.Stat, known func(userID int64) bool) D
 			}
 		case ScopeUser:
 			userID, profileID, ok := domain.ParseUserStatsEmail(name)
-			if !ok || !known(userID) {
-				name = SubjectUnknown
+			if ok && known != nil && known(userID) {
+				name = Subject(userID, profileID)
+				total := delta.Users[userID]
+				total.Add(bytes)
+				delta.Users[userID] = total
 				break
 			}
-			name = Subject(userID, profileID)
-			total := delta.Users[userID]
-			total.Add(bytes)
-			delta.Users[userID] = total
+			if standalone != nil && standalone(name) {
+				scope = ScopeClient
+				break
+			}
+			name = SubjectUnknown
 		default:
 			continue
 		}

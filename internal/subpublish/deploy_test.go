@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
+
+	"proxystack-web/internal/sshutil"
 )
 
 type exitStatusError int
@@ -46,9 +48,9 @@ func TestRemoteTemporaryPath(t *testing.T) {
 }
 
 func TestSSHTestMissRequiresExitOneWithoutOutput(t *testing.T) {
-	require.True(t, isSSHTestMiss(&sshCommandError{err: exitStatusError(1)}))
-	require.False(t, isSSHTestMiss(&sshCommandError{output: []byte("sudo denied"), err: exitStatusError(1)}))
-	require.False(t, isSSHTestMiss(&sshCommandError{err: exitStatusError(255)}))
+	require.True(t, isSSHTestMiss(&sshutil.CommandError{Err: exitStatusError(1)}))
+	require.False(t, isSSHTestMiss(&sshutil.CommandError{Output: []byte("sudo denied"), Err: exitStatusError(1)}))
+	require.False(t, isSSHTestMiss(&sshutil.CommandError{Err: exitStatusError(255)}))
 	require.False(t, isSSHTestMiss(errors.New("connection lost")))
 }
 

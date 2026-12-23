@@ -30,6 +30,7 @@ const router = createRouter({
         { path: 'history', redirect: { name: 'records', query: { tab: 'history' } } },
         { path: 'stacks', name: 'stacks', component: () => import('./views/StacksView.vue'), meta: { title: 'Stack', description: '每个 Stack 是一组独立运行的 xray / mihomo 进程，即一个代理实例。' } },
         { path: 'stacks/:id', name: 'stack', component: () => import('./views/stack/StackEditView.vue'), meta: { title: 'Stack 编辑', description: '改动先保存，点「应用」后才生成配置并重启服务。' } },
+        { path: 'remote-hosts', name: 'remote-hosts', component: () => import('./views/RemoteHostsView.vue'), meta: { title: '远端主机', description: '通过 SSH 纳管远端机器上的 Xray 节点，支持 VMess / VLESS-Reality、独立客户端与流量监控。' } },
         { path: 'users', name: 'users', component: () => import('./views/UsersView.vue'), meta: { title: '用户', description: '代理用户及其凭据、额度与到期时间。' } },
         { path: 'users/:id', name: 'user', component: () => import('./views/UserDetailView.vue'), meta: { title: '用户详情', description: '改动点「保存」后写入；标着「当场生效」的开关立即生效。' } },
         { path: 'extra-nodes', name: 'extra-nodes', component: () => import('./views/ExtraNodesView.vue'), meta: { title: '额外节点', description: '本机 Stack 之外进入订阅的节点：手工录入，或从另一台 proxystack-web 拉取。' } },

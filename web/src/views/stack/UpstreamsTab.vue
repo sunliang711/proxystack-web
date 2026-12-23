@@ -10,6 +10,7 @@ import { fieldState, hasErrorsUnder, type FormErrors, type Schemas } from '../..
 import CodeEditor from '../../components/CodeEditor.vue'
 import DirectOverrides from './DirectOverrides.vue'
 import EntityLink from '../../components/EntityLink.vue'
+import RemoteHostUpstreamSelect from '../../components/RemoteHostUpstreamSelect.vue'
 import UserMultiPicker from '../../components/UserMultiPicker.vue'
 import { ssMethods } from '../../util/options'
 import { isInboundReference } from '../../util/flow'
@@ -41,7 +42,7 @@ const directSuffix = computed({
   set: (value: string) => { props.stack.direct_suffix = value },
 })
 const directNameExample = computed(() => `${props.stack.name} vmess${directSourceCount.value > 1 ? ' · 上游名' : ''}${directSuffix.value || ' [DRT]'}`)
-const externalCount = computed(() => props.stack.mihomo.upstreams.filter((upstream) => upstream.enabled !== false && upstream.type === 'raw').length)
+const externalCount = computed(() => props.stack.mihomo.upstreams.filter((upstream) => upstream.enabled !== false && (upstream.type === 'raw' || upstream.type === 'remote-host')).length)
 const providerDirectCount = computed(() => (props.stack.mihomo.providers ?? []).reduce((sum, provider) => sum + (provider.direct_nodes?.length ?? 0), 0))
 const directSourceCount = computed(() => externalCount.value + providerDirectCount.value)
 
@@ -83,11 +84,19 @@ const columns = computed<DataTableColumns<Upstream & { _index: number }>>(() => 
         hasErrorsUnder(props.errors, `mihomo.upstreams[${row._index}]`) ? h(NTag, { size: 'small', type: 'error' }, () => '有错误') : null,
       ]),
   },
-  { title: '类型', key: 'type', render: (row) => (row.type === 'raw' ? '外部节点' : '引用 stack 入站') },
+  { title: '类型', key: 'type', render: (row) => (row.type === 'raw' ? '外部节点' : row.type === 'remote-host' ? '远端主机' : '引用 stack 入站') },
   {
     title: '目标',
     key: 'target',
     render: (row) => {
+      if (row.type === 'remote-host') return h(NSpace, { vertical: true, size: 2 }, () => [
+        h(NText, { strong: true }, () => row.remote_host || '—'),
+        row.remote_client
+          ? h(NText, { depth: 3 }, () => `[独立] ${row.remote_client}`)
+          : row.user
+            ? h(NText, { depth: 3 }, () => `${row.user} / ${row.profile || 'default'}`)
+            : null,
+      ])
       if (isInboundReference(row.type)) return h(NSpace, { vertical: true, size: 2 }, () => [
         h(EntityLink, { kind: 'stack', name: row.stack, label: `${row.stack}.${row.inbound}`, tab: 'inbounds', target: '_blank', rel: 'noopener' }),
         row.user ? h(NText, { depth: 3 }, () => `${row.user} / ${row.profile || 'default'}`) : null,
@@ -329,10 +338,26 @@ function nested(parent: string, key: string) {
 const wsPath = nested('ws-opts', 'path')
 const grpcService = nested('grpc-opts', 'grpc-service-name')
 
-const referenceProtocols = ['socks5', 'http', 'vmess', 'shadowsocks']
+const referenceProtocols = ['socks5', 'http', 'vmess', 'vless', 'shadowsocks']
 const upstreamType = computed({
-  get: () => editing.value?.draft.type === 'raw' ? 'raw' : 'xray-inbound',
-  set: (value: Upstream['type']) => { if (editing.value) editing.value.draft.type = value },
+  get: () => {
+    const type = editing.value?.draft.type
+    if (type === 'raw') return 'raw'
+    if (type === 'remote-host') return 'remote-host'
+    return 'xray-inbound'
+  },
+  set: (value: Upstream['type']) => {
+    if (!editing.value) return
+    editing.value.draft.type = value
+    if (value !== 'remote-host') {
+      editing.value.draft.remote_host = ''
+      editing.value.draft.remote_client = ''
+    }
+    if (value === 'remote-host') {
+      editing.value.draft.stack = ''
+      editing.value.draft.inbound = ''
+    }
+  },
 })
 const cascaderOptions = computed(() =>
   props.summaries
@@ -363,12 +388,12 @@ const referenceInbound = computed(() => {
   const draft = editing.value?.draft
   return props.summaries.find((s) => s.name === draft?.stack)?.inbounds.find((inbound) => inbound.name === draft?.inbound)
 })
-const referenceUnavailable = computed(() => referenceInbound.value?.protocol === 'vmess' && !referenceInbound.value.users?.length
-  ? '目标 VMess 入站尚未配置用户，请先为目标入站添加用户。'
+const referenceUnavailable = computed(() => ['vmess', 'vless'].includes(referenceInbound.value?.protocol ?? '') && !referenceInbound.value?.users?.length
+  ? `目标 ${referenceInbound.value?.protocol.toUpperCase()} 入站尚未配置用户，请先为目标入站添加用户。`
   : '')
 const referenceNeedsUser = computed(() => {
   const inbound = referenceInbound.value
-  return !!inbound && ['vmess', 'shadowsocks'].includes(inbound.protocol) && !!inbound.users?.length
+  return !!inbound && ['vmess', 'vless', 'shadowsocks'].includes(inbound.protocol) && !!inbound.users?.length
 })
 const referenceUserOptions = computed(() => (referenceInbound.value?.users ?? []).map((ref) => ({
   label: `${ref.user} / ${ref.profile || 'default'}`,
@@ -385,7 +410,11 @@ const referenceUser = computed({
 })
 const referenceMissing = computed(() => {
   const draft = editing.value?.draft
-  if (!draft || !isInboundReference(draft.type)) return false
+  if (!draft) return false
+  if (draft.type === 'remote-host') {
+    return !draft.remote_host || (!draft.user && !draft.remote_client)
+  }
+  if (!isInboundReference(draft.type)) return false
   if (!referenceInbound.value || referenceUnavailable.value) return true
   return referenceNeedsUser.value && !referenceUserOptions.value.some((option) => option.value === referenceUser.value)
 })
@@ -463,11 +492,28 @@ const f = (path: string, hint?: string) => fieldState(props.errors, `${prefix.va
         <NFormItem label="type" v-bind="f('type')">
           <NRadioGroup v-model:value="upstreamType">
             <NRadioButton value="raw">外部节点</NRadioButton>
-            <NRadioButton value="xray-inbound">引用其他 stack 的入站</NRadioButton>
+            <NRadioButton value="xray-inbound">引用其他 stack 入站</NRadioButton>
+            <NRadioButton value="remote-host">远端主机节点</NRadioButton>
           </NRadioGroup>
         </NFormItem>
-        <template v-if="isInboundReference(editing.draft.type)">
-          <NFormItem label="引用" v-bind="f('inbound', '支持 SOCKS5、HTTP、VMess、Shadowsocks 入站')">
+        <template v-if="editing.draft.type === 'remote-host'">
+          <NFormItem label="远端主机与凭据" required v-bind="f('remote_host', '可选择该远端主机的托管用户或未纳管独立客户端')">
+            <RemoteHostUpstreamSelect
+              :remote-host="editing.draft.remote_host"
+              :user="editing.draft.user"
+              :profile="editing.draft.profile"
+              :remote-client="editing.draft.remote_client"
+              :host-feedback="f('remote_host').feedback"
+              :account-feedback="f('user').feedback || f('remote_client').feedback"
+              @update:remote-host="(v: string) => { if (editing) editing.draft.remote_host = v }"
+              @update:user="(v: string) => { if (editing) editing.draft.user = v }"
+              @update:profile="(v: string) => { if (editing) editing.draft.profile = v }"
+              @update:remote-client="(v: string) => { if (editing) editing.draft.remote_client = v }"
+            />
+          </NFormItem>
+        </template>
+        <template v-else-if="isInboundReference(editing.draft.type)">
+          <NFormItem label="引用" v-bind="f('inbound', '支持 SOCKS5、HTTP、VMess、VLESS、Shadowsocks 入站')">
             <NSpace vertical style="width: 100%">
               <NCascader v-model:value="refValue" :options="cascaderOptions" check-strategy="child" filterable />
               <EntityLink v-if="editing.draft.stack" kind="stack" :name="editing.draft.stack" label="查看目标入站 ↗" tab="inbounds" target="_blank" rel="noopener" />
@@ -526,6 +572,7 @@ const f = (path: string, hint?: string) => fieldState(props.errors, `${prefix.va
       <template #footer>
         <NSpace align="center">
           <NText v-if="nameConflict" type="error">名称与已有上游或代理组重复</NText>
+          <NText v-else-if="editing.draft.type === 'remote-host' && referenceMissing" type="warning">选择远端主机及连接凭据</NText>
           <NText v-else-if="referenceMissing" type="warning">选择目标入站及连接用户／档案</NText>
           <NText v-else-if="typeMissing" type="warning">先在 YAML 中填写 type</NText>
           <NText v-else depth="3" class="drawer-hint">暂存后回到页面点「保存」才会写入</NText>

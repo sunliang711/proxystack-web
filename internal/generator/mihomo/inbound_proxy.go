@@ -34,6 +34,33 @@ func renderXrayInboundProxy(stackSet domain.StackSet, referenceGraph graph.Refer
 		if node.Network == "raw" || node.Network == "" {
 			node.Network = "tcp"
 		}
+		if inbound.Protocol == "vless" {
+			tls := true
+			node.TLS = &tls
+			if inbound.Flow != "" {
+				node.Flow = inbound.Flow
+			} else {
+				node.Flow = "xtls-rprx-vision"
+			}
+			if inbound.Reality != nil {
+				if len(inbound.Reality.ServerNames) > 0 {
+					node.ServerName = inbound.Reality.ServerNames[0]
+				}
+				if inbound.Reality.Fingerprint != "" {
+					node.Fingerprint = inbound.Reality.Fingerprint
+				} else {
+					node.Fingerprint = "chrome"
+				}
+				shortID := ""
+				if len(inbound.Reality.ShortIDs) > 0 {
+					shortID = inbound.Reality.ShortIDs[0]
+				}
+				node.RealityOpts = &domain.RealityOptions{
+					PublicKey: inbound.Reality.PublicKey,
+					ShortID:   shortID,
+				}
+			}
+		}
 		if inbound.Protocol != "http" {
 			udp := inbound.UDPEnabled()
 			node.UDP = &udp

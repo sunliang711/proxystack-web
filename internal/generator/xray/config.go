@@ -104,10 +104,46 @@ type vmessClient struct {
 	Email   string `json:"email"`
 }
 
+type vlessInbound struct {
+	Tag            string         `json:"tag"`
+	Listen         string         `json:"listen"`
+	Port           int            `json:"port"`
+	Protocol       string         `json:"protocol"`
+	Settings       vlessSettings  `json:"settings"`
+	StreamSettings streamSettings `json:"streamSettings"`
+	Sniffing       *Sniffing      `json:"sniffing,omitempty"`
+}
+
+type vlessSettings struct {
+	Clients    []vlessClient `json:"clients"`
+	Decryption string        `json:"decryption"`
+}
+
+type vlessClient struct {
+	ID    string `json:"id"`
+	Flow  string `json:"flow,omitempty"`
+	Email string `json:"email"`
+}
+
 type streamSettings struct {
-	Network      string              `json:"network"`
-	WSSettings   *websocketSettings  `json:"wsSettings,omitempty"`
-	GRPCSettings *grpcStreamSettings `json:"grpcSettings,omitempty"`
+	Network         string              `json:"network"`
+	Security        string              `json:"security,omitempty"`
+	RealitySettings *realitySettings    `json:"realitySettings,omitempty"`
+	WSSettings      *websocketSettings  `json:"wsSettings,omitempty"`
+	GRPCSettings    *grpcStreamSettings `json:"grpcSettings,omitempty"`
+}
+
+type realitySettings struct {
+	Show         bool     `json:"show"`
+	Dest         string   `json:"dest"`
+	Xver         int      `json:"xver"`
+	ServerNames  []string `json:"serverNames"`
+	PrivateKey   string   `json:"privateKey"`
+	PublicKey    string   `json:"publicKey,omitempty"`
+	MinClientVer string   `json:"minClientVer"`
+	MaxClientVer string   `json:"maxClientVer"`
+	MaxTimeDiff  int      `json:"maxTimeDiff"`
+	ShortIDs     []string `json:"shortIds"`
 }
 
 type websocketSettings struct {
@@ -329,6 +365,9 @@ func withSniffing(inbound any) any {
 	case vmessInbound:
 		value.Sniffing = sniffing
 		return value
+	case vlessInbound:
+		value.Sniffing = sniffing
+		return value
 	case shadowsocksInbound:
 		value.Sniffing = sniffing
 		return value
@@ -406,6 +445,8 @@ func RenderInbound(inbound domain.Inbound) (any, error) {
 	switch inbound.Protocol {
 	case "vmess":
 		return renderVmessInbound(inbound), nil
+	case "vless":
+		return renderVlessInbound(inbound)
 	case "shadowsocks":
 		return renderShadowsocksInbound(inbound), nil
 	case "socks5":
@@ -522,6 +563,43 @@ func renderVmessInbound(inbound domain.Inbound) vmessInbound {
 		},
 		StreamSettings: stream,
 	}
+}
+
+func renderVlessInbound(inbound domain.Inbound) (vlessInbound, error) {
+	if inbound.Reality == nil {
+		return vlessInbound{}, GeneratorError{Message: "reality settings are required for vless inbound: " + inbound.Name}
+	}
+	flow := inbound.Flow
+	if flow == "" {
+		flow = "xtls-rprx-vision"
+	}
+	clients := make([]vlessClient, 0, len(inbound.Users))
+	for _, user := range inbound.Users {
+		clients = append(clients, vlessClient{ID: user.UUID, Flow: flow, Email: user.StatsEmail()})
+	}
+	return vlessInbound{
+		Tag:      inbound.TagOrDefault(),
+		Listen:   inbound.Listen,
+		Port:     inbound.Port,
+		Protocol: "vless",
+		Settings: vlessSettings{
+			Clients:    clients,
+			Decryption: "none",
+		},
+		StreamSettings: streamSettings{
+			Network:  "tcp",
+			Security: "reality",
+			RealitySettings: &realitySettings{
+				Show:        false,
+				Dest:        inbound.Reality.Dest,
+				Xver:        0,
+				ServerNames: append([]string(nil), inbound.Reality.ServerNames...),
+				PrivateKey:  inbound.Reality.PrivateKey,
+				PublicKey:   inbound.Reality.PublicKey,
+				ShortIDs:    append([]string(nil), inbound.Reality.ShortIDs...),
+			},
+		},
+	}, nil
 }
 
 func renderShadowsocksInbound(inbound domain.Inbound) shadowsocksInbound {

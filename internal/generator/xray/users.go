@@ -11,11 +11,11 @@ import (
 
 // SupportsUserToggle 判断某 inbound 协议是否支持按用户启停。
 //
-// 只有 vmess 和 shadowsocks 会渲染成多用户 clients 列表，也只有它们能被
+// 只有 vmess、vless 和 shadowsocks 会渲染成多用户 clients 列表，也只有它们能被
 // Xray HandlerService 的 adu/rmu 操作。socks5 和 http 是单账号 inbound，
 // 把账号摘掉会退化成免认证入口，因此一律不参与启停。
 func SupportsUserToggle(protocol string) bool {
-	return protocol == "vmess" || protocol == "shadowsocks"
+	return protocol == "vmess" || protocol == "vless" || protocol == "shadowsocks"
 }
 
 // enabledInboundUsers 返回过滤掉禁用用户后的 inbound 用户列表。

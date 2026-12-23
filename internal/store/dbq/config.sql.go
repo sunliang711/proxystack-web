@@ -194,35 +194,44 @@ func (q *Queries) InsertConfigRevision(ctx context.Context, arg InsertConfigRevi
 const insertInbound = `-- name: InsertInbound :one
 INSERT INTO inbounds (id, stack_id, position, name, protocol, listen, port, sub, udp, network, ws_path,
                       ws_headers, grpc_service_name, method, password, auth_type, auth_username, auth_password,
-                      server, remark, display_template, region, tag)
-VALUES (nullif(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                      server, remark, display_template, region, tag,
+                      flow, security, reality_dest, reality_server_names, reality_private_key, reality_public_key, reality_short_ids, reality_fingerprint)
+VALUES (nullif(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id
 `
 
 type InsertInboundParams struct {
-	NULLIF          interface{} `json:"nullif"`
-	StackID         int64       `json:"stack_id"`
-	Position        int64       `json:"position"`
-	Name            string      `json:"name"`
-	Protocol        string      `json:"protocol"`
-	Listen          string      `json:"listen"`
-	Port            int64       `json:"port"`
-	Sub             int64       `json:"sub"`
-	Udp             int64       `json:"udp"`
-	Network         string      `json:"network"`
-	WsPath          string      `json:"ws_path"`
-	WsHeaders       string      `json:"ws_headers"`
-	GrpcServiceName string      `json:"grpc_service_name"`
-	Method          string      `json:"method"`
-	Password        string      `json:"password"`
-	AuthType        string      `json:"auth_type"`
-	AuthUsername    string      `json:"auth_username"`
-	AuthPassword    string      `json:"auth_password"`
-	Server          string      `json:"server"`
-	Remark          string      `json:"remark"`
-	DisplayTemplate string      `json:"display_template"`
-	Region          string      `json:"region"`
-	Tag             string      `json:"tag"`
+	NULLIF             interface{} `json:"nullif"`
+	StackID            int64       `json:"stack_id"`
+	Position           int64       `json:"position"`
+	Name               string      `json:"name"`
+	Protocol           string      `json:"protocol"`
+	Listen             string      `json:"listen"`
+	Port               int64       `json:"port"`
+	Sub                int64       `json:"sub"`
+	Udp                int64       `json:"udp"`
+	Network            string      `json:"network"`
+	WsPath             string      `json:"ws_path"`
+	WsHeaders          string      `json:"ws_headers"`
+	GrpcServiceName    string      `json:"grpc_service_name"`
+	Method             string      `json:"method"`
+	Password           string      `json:"password"`
+	AuthType           string      `json:"auth_type"`
+	AuthUsername       string      `json:"auth_username"`
+	AuthPassword       string      `json:"auth_password"`
+	Server             string      `json:"server"`
+	Remark             string      `json:"remark"`
+	DisplayTemplate    string      `json:"display_template"`
+	Region             string      `json:"region"`
+	Tag                string      `json:"tag"`
+	Flow               string      `json:"flow"`
+	Security           string      `json:"security"`
+	RealityDest        string      `json:"reality_dest"`
+	RealityServerNames string      `json:"reality_server_names"`
+	RealityPrivateKey  string      `json:"reality_private_key"`
+	RealityPublicKey   string      `json:"reality_public_key"`
+	RealityShortIds    string      `json:"reality_short_ids"`
+	RealityFingerprint string      `json:"reality_fingerprint"`
 }
 
 func (q *Queries) InsertInbound(ctx context.Context, arg InsertInboundParams) (int64, error) {
@@ -250,6 +259,14 @@ func (q *Queries) InsertInbound(ctx context.Context, arg InsertInboundParams) (i
 		arg.DisplayTemplate,
 		arg.Region,
 		arg.Tag,
+		arg.Flow,
+		arg.Security,
+		arg.RealityDest,
+		arg.RealityServerNames,
+		arg.RealityPrivateKey,
+		arg.RealityPublicKey,
+		arg.RealityShortIds,
+		arg.RealityFingerprint,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -352,22 +369,24 @@ func (q *Queries) InsertMihomoListener(ctx context.Context, arg InsertMihomoList
 }
 
 const insertMihomoUpstream = `-- name: InsertMihomoUpstream :one
-INSERT INTO mihomo_upstreams (id, stack_id, position, enabled, name, type, ref_inbound_id, raw_config, ref_user_id, ref_profile_id)
-VALUES (nullif(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO mihomo_upstreams (id, stack_id, position, enabled, name, type, ref_inbound_id, raw_config, ref_user_id, ref_profile_id, ref_remote_host_id, ref_remote_client_email)
+VALUES (nullif(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id
 `
 
 type InsertMihomoUpstreamParams struct {
-	NULLIF       interface{}   `json:"nullif"`
-	StackID      int64         `json:"stack_id"`
-	Position     int64         `json:"position"`
-	Enabled      int64         `json:"enabled"`
-	Name         string        `json:"name"`
-	Type         string        `json:"type"`
-	RefInboundID sql.NullInt64 `json:"ref_inbound_id"`
-	RawConfig    string        `json:"raw_config"`
-	RefUserID    sql.NullInt64 `json:"ref_user_id"`
-	RefProfileID sql.NullInt64 `json:"ref_profile_id"`
+	NULLIF               interface{}   `json:"nullif"`
+	StackID              int64         `json:"stack_id"`
+	Position             int64         `json:"position"`
+	Enabled              int64         `json:"enabled"`
+	Name                 string        `json:"name"`
+	Type                 string        `json:"type"`
+	RefInboundID         sql.NullInt64 `json:"ref_inbound_id"`
+	RawConfig            string        `json:"raw_config"`
+	RefUserID            sql.NullInt64 `json:"ref_user_id"`
+	RefProfileID         sql.NullInt64 `json:"ref_profile_id"`
+	RefRemoteHostID      sql.NullInt64 `json:"ref_remote_host_id"`
+	RefRemoteClientEmail string        `json:"ref_remote_client_email"`
 }
 
 func (q *Queries) InsertMihomoUpstream(ctx context.Context, arg InsertMihomoUpstreamParams) (int64, error) {
@@ -382,6 +401,8 @@ func (q *Queries) InsertMihomoUpstream(ctx context.Context, arg InsertMihomoUpst
 		arg.RawConfig,
 		arg.RefUserID,
 		arg.RefProfileID,
+		arg.RefRemoteHostID,
+		arg.RefRemoteClientEmail,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -553,7 +574,7 @@ func (q *Queries) ListInboundUserRefs(ctx context.Context) ([]InboundUserRef, er
 }
 
 const listInbounds = `-- name: ListInbounds :many
-SELECT id, stack_id, position, name, protocol, listen, port, sub, udp, network, ws_path, ws_headers, grpc_service_name, method, password, auth_type, auth_username, auth_password, server, remark, display_template, region, tag FROM inbounds ORDER BY stack_id, position, id
+SELECT id, stack_id, position, name, protocol, listen, port, sub, udp, network, ws_path, ws_headers, grpc_service_name, method, password, auth_type, auth_username, auth_password, server, remark, display_template, region, tag, flow, security, reality_dest, reality_server_names, reality_private_key, reality_public_key, reality_short_ids, reality_fingerprint FROM inbounds ORDER BY stack_id, position, id
 `
 
 func (q *Queries) ListInbounds(ctx context.Context) ([]Inbound, error) {
@@ -589,6 +610,14 @@ func (q *Queries) ListInbounds(ctx context.Context) ([]Inbound, error) {
 			&i.DisplayTemplate,
 			&i.Region,
 			&i.Tag,
+			&i.Flow,
+			&i.Security,
+			&i.RealityDest,
+			&i.RealityServerNames,
+			&i.RealityPrivateKey,
+			&i.RealityPublicKey,
+			&i.RealityShortIds,
+			&i.RealityFingerprint,
 		); err != nil {
 			return nil, err
 		}
@@ -678,7 +707,7 @@ func (q *Queries) ListMihomoListeners(ctx context.Context) ([]MihomoListener, er
 }
 
 const listMihomoUpstreams = `-- name: ListMihomoUpstreams :many
-SELECT id, stack_id, position, name, type, ref_inbound_id, raw_config, enabled, ref_user_id, ref_profile_id FROM mihomo_upstreams ORDER BY stack_id, position, id
+SELECT id, stack_id, position, name, type, ref_inbound_id, raw_config, enabled, ref_user_id, ref_profile_id, ref_remote_host_id, ref_remote_client_email FROM mihomo_upstreams ORDER BY stack_id, position, id
 `
 
 func (q *Queries) ListMihomoUpstreams(ctx context.Context) ([]MihomoUpstream, error) {
@@ -701,6 +730,8 @@ func (q *Queries) ListMihomoUpstreams(ctx context.Context) ([]MihomoUpstream, er
 			&i.Enabled,
 			&i.RefUserID,
 			&i.RefProfileID,
+			&i.RefRemoteHostID,
+			&i.RefRemoteClientEmail,
 		); err != nil {
 			return nil, err
 		}

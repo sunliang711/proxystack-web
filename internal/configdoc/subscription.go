@@ -48,6 +48,29 @@ func (n ManualNode) SubNode(position int) (sub.Node, error) {
 		case "grpc":
 			node.GRPCOpts = &domain.GRPCOptions{ServiceName: n.GRPCServiceName}
 		}
+	case "vless":
+		node.UUID = n.UUID
+		node.Network = n.Network
+		if node.Network == "" || node.Network == "raw" {
+			node.Network = "tcp"
+		}
+		node.Flow = n.Flow
+		if node.Flow == "" && n.RealityPublicKey != "" {
+			node.Flow = "xtls-rprx-vision"
+		}
+		tls := n.TLS || n.RealityPublicKey != ""
+		node.TLS = &tls
+		node.ServerName = n.RealityServerName
+		node.Fingerprint = n.RealityFingerprint
+		if node.Fingerprint == "" && n.RealityPublicKey != "" {
+			node.Fingerprint = "chrome"
+		}
+		if n.RealityPublicKey != "" {
+			node.RealityOpts = &domain.RealityOptions{
+				PublicKey: n.RealityPublicKey,
+				ShortID:   n.RealityShortID,
+			}
+		}
 	case "shadowsocks":
 		node.Method, node.Cipher, node.Password = n.Method, n.Method, n.Password
 	case "socks5", "http":
@@ -148,7 +171,7 @@ func validateSubscription(issues *Issues, doc *Document) {
 				issues.add(path+".server", "must be a domain name or IP address")
 			}
 			checkPort(issues, path+".port", node.Port)
-			checkEnum(issues, path+".protocol", node.Protocol, "vmess", "shadowsocks", "socks5", "http")
+			checkEnum(issues, path+".protocol", node.Protocol, "vmess", "vless", "shadowsocks", "socks5", "http")
 		}
 		if node.Region != "" && !regionPattern.MatchString(node.Region) {
 			issues.add(path+".region", "must be a two-letter country code")
@@ -226,6 +249,25 @@ func validateSubscriptionNodes(issues *Issues, doc *Document, set domain.StackSe
 	for _, node := range direct {
 		stackName, _, _ := strings.Cut(node.ID, ":")
 		path := fmt.Sprintf("stacks[%d].direct_users", doc.StackByName(stackName))
+		if first, ok := tags[node.Tag]; ok {
+			issues.add(path, "duplicate node tag %s, also used by %s", node.Tag, first)
+		}
+		tags[node.Tag] = path
+		key := node.User + "\x00" + node.Remark
+		if first, ok := names[key]; ok {
+			issues.add(path, "user %s already has a proxy named %s (%s)", node.User, node.Remark, first)
+		}
+		names[key] = path
+	}
+	remoteDirect, err := RemoteHostDirectNodes(doc)
+	if err != nil {
+		issues.add("", "remote host subscription nodes: %s", err.Error())
+		return
+	}
+	for _, node := range remoteDirect {
+		rest := strings.TrimPrefix(node.ID, "remote:")
+		hostName, _, _ := strings.Cut(rest, ":")
+		path := fmt.Sprintf("remote_hosts[%d].users", doc.RemoteHostByName(hostName))
 		if first, ok := tags[node.Tag]; ok {
 			issues.add(path, "duplicate node tag %s, also used by %s", node.Tag, first)
 		}

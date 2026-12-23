@@ -179,6 +179,10 @@ func (s *Service) buildSubscription(ctx context.Context) (*subSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
+	remoteDirect, err := configdoc.RemoteHostDirectNodes(doc)
+	if err != nil {
+		return nil, err
+	}
 	// 手动暂停：用户关闭时不提供订阅（由响应规则处理），逐 stack 暂停时去掉该 stack 的节点。
 	paused := map[string][]string{}
 	for _, user := range doc.Users {
@@ -190,6 +194,7 @@ func (s *Service) buildSubscription(ctx context.Context) (*subSnapshot, error) {
 	}
 	regular = slices.DeleteFunc(regular, removePaused)
 	direct = slices.DeleteFunc(direct, removePaused)
+	direct = append(direct, remoteDirect...)
 	snapshot.local = orderStackNodes(doc.Settings.Subscription.StackOrder, regular, direct)
 
 	manual := make([]sub.Node, 0, len(doc.ManualNodes))

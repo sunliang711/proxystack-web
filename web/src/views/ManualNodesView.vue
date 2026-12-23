@@ -117,7 +117,8 @@ const editing = ref<{ index: number; draft: Node; yaml: string; yamlError: strin
 function blank(): Node {
   return {
     user: filterUser.value ?? users.value[0]?.name ?? '', mode: 'standard', protocol: 'vmess', server: '', port: 443, tag: '',
-    remark: '', region: '', udp: true, uuid: randomUUID(), network: 'ws', ws_path: '/', ws_headers: {}, grpc_service_name: '',
+    remark: '', region: '', udp: true, tls: true, uuid: randomUUID(), flow: 'xtls-rprx-vision', network: 'ws', ws_path: '/', ws_headers: {},
+    grpc_service_name: '', reality_servername: '', reality_public_key: '', reality_short_id: '', reality_fingerprint: 'chrome',
     method: 'aes-256-gcm', password: '', auth_type: 'noauth', auth_username: '', auth_password: '', config: null,
   }
 }
@@ -130,8 +131,8 @@ function open(index: number) {
 const DIRECT_SKELETON = 'type: vless\nserver: \nport: 443\n'
 
 const modeHints: Record<string, string> = {
-  standard: '用表单填写 VMess、Shadowsocks、SOCKS5、HTTP 节点，三种订阅格式都能输出',
-  direct: '直接写 mihomo 的 proxy 字段，可以用 VLESS、Trojan、Hysteria2 等表单没有的协议',
+  standard: '用表单填写 VMess、VLESS、Shadowsocks、SOCKS5、HTTP 节点；VLESS 在 Surge 订阅中跳过',
+  direct: '直接写 mihomo 的 proxy 字段，可以用 Trojan、Hysteria2、TUIC 等原生配置',
 }
 
 const sampleOptions = nodeSamples.map((sample) => ({
@@ -345,6 +346,26 @@ function cloneChecked() {
               <NFormItem label="ws headers"><NDynamicInput v-model:value="headers" preset="pair" key-placeholder="Header" value-placeholder="值" /></NFormItem>
             </template>
             <NFormItem v-if="editing.draft.network === 'grpc'" label="service_name"><NInput v-model:value="editing.draft.grpc_service_name" /></NFormItem>
+          </template>
+          <template v-if="editing.draft.protocol === 'vless'">
+            <NFormItem label="uuid" required v-bind="f('uuid')">
+              <SecretInput v-model:value="editing.draft.uuid" :generate="randomUUID" :reveal="reveal" />
+            </NFormItem>
+            <NFormItem label="flow" v-bind="f('flow', 'Reality TCP 直连推荐使用 xtls-rprx-vision')">
+              <NSelect v-model:value="editing.draft.flow" clearable filterable tag :options="[{ label: 'xtls-rprx-vision', value: 'xtls-rprx-vision' }]" />
+            </NFormItem>
+            <NFormItem label="SNI (servername)" v-bind="f('reality_servername', 'Reality servername，如 www.microsoft.com')">
+              <NInput v-model:value="editing.draft.reality_servername" placeholder="www.microsoft.com" />
+            </NFormItem>
+            <NFormItem label="Reality 公钥" required v-bind="f('reality_public_key')">
+              <NInput v-model:value="editing.draft.reality_public_key" />
+            </NFormItem>
+            <NFormItem label="Short ID" v-bind="f('reality_short_id')">
+              <NInput v-model:value="editing.draft.reality_short_id" placeholder="留空则不设置 short-id" />
+            </NFormItem>
+            <NFormItem label="Fingerprint" v-bind="f('reality_fingerprint')">
+              <NSelect v-model:value="editing.draft.reality_fingerprint" clearable filterable tag :options="['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', 'random'].map((v) => ({ label: v, value: v }))" />
+            </NFormItem>
           </template>
           <template v-if="editing.draft.protocol === 'shadowsocks'">
             <NFormItem label="method"><NSelect v-model:value="editing.draft.method" :options="ssMethods" /></NFormItem>

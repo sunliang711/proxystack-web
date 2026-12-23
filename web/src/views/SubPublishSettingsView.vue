@@ -543,7 +543,10 @@ function hostKeyCommand(algorithm: string) {
 <template>
   <NSpace vertical :size="20">
     <PublishFlowBar v-if="loaded" :input="{ identity: identity?.configured ?? null, targets, bundlePending }" page="settings" :loading="flowBusy" @action="onFlowAction" />
-    <NCard title="管理端 SSH 密钥">
+    <NCard title="面板 SSH 密钥">
+      <template #header-extra>
+        <NTag size="small" type="info" :bordered="false">全系统共用</NTag>
+      </template>
       <NSpace v-if="identity?.configured" vertical :size="12">
         <NDescriptions :column="1" label-placement="left" bordered size="small">
           <NDescriptionsItem label="公钥指纹"><NTag size="small">{{ identity.fingerprint }}</NTag></NDescriptionsItem>
@@ -551,7 +554,7 @@ function hostKeyCommand(algorithm: string) {
         </NDescriptions>
         <CopyableCode label="公钥" :value="identity.public_key" />
         <NAlert type="warning" :bordered="false">
-          私钥只保存在管理端，不会通过 API 或页面返回。所有目标共用这一个公钥，需要手动配置到每台订阅端。
+          私钥只保存在管理端，不会通过 API 或页面返回。此密钥已升格为全系统共用的「面板 SSH 密钥」，由「在线订阅发布」和「远端主机」共用同一套公钥，之前生成过的密钥可直接沿用。
         </NAlert>
       </NSpace>
       <NSpace v-else vertical>

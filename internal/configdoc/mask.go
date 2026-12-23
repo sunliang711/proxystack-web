@@ -121,6 +121,7 @@ func MaskStack(stack *Stack) {
 	for index := range stack.Xray.Inbounds {
 		mask(&stack.Xray.Inbounds[index].Password)
 		mask(&stack.Xray.Inbounds[index].AuthPassword)
+		mask(&stack.Xray.Inbounds[index].RealityPrivateKey)
 	}
 	for _, listener := range []*Listener{&stack.Mihomo.Socks, &stack.Mihomo.HTTP} {
 		for index := range listener.Accounts {
@@ -170,6 +171,7 @@ func UnmaskStack(stack *Stack, old *Stack) {
 		}
 		unmask(&inbound.Password, previous.Password, found)
 		unmask(&inbound.AuthPassword, previous.AuthPassword, found)
+		unmask(&inbound.RealityPrivateKey, previous.RealityPrivateKey, found)
 	}
 	pairs := [][2]*Listener{{&stack.Mihomo.Socks, &old.Mihomo.Socks}, {&stack.Mihomo.HTTP, &old.Mihomo.HTTP}}
 	for _, pair := range pairs {
@@ -184,4 +186,18 @@ func UnmaskStack(stack *Stack, old *Stack) {
 			unmask(&account.Password, previous, found)
 		}
 	}
+}
+
+// MaskRemoteHost 遮蔽远端主机的凭据字段（Reality 私钥与独立客户端 UUID）。
+func MaskRemoteHost(host *RemoteHost) {
+	mask(&host.RealityPrivateKey)
+}
+
+// UnmaskRemoteHost 把仍为占位的远端主机私钥恢复为原值。
+func UnmaskRemoteHost(host *RemoteHost, old *RemoteHost) {
+	if old == nil {
+		unmask(&host.RealityPrivateKey, "", false)
+		return
+	}
+	unmask(&host.RealityPrivateKey, old.RealityPrivateKey, true)
 }

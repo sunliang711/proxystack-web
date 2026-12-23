@@ -86,9 +86,9 @@ func mergeUserRef(profile UserProfile, ref InboundUserRef) InboundUser {
 // validateResolvedInboundUser 按 inbound 协议校验展开后的用户必需凭据。
 func validateResolvedInboundUser(protocol string, user InboundUser) error {
 	switch protocol {
-	case "vmess":
+	case "vmess", "vless":
 		if user.UUID == "" {
-			return fmt.Errorf("uuid is required for vmess user_ref: user=%s profile=%s", user.User, user.ProfileOrDefault())
+			return fmt.Errorf("uuid is required for %s user_ref: user=%s profile=%s", protocol, user.User, user.ProfileOrDefault())
 		}
 	case "shadowsocks":
 		if user.Password == "" {

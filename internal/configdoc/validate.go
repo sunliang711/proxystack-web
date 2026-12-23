@@ -16,6 +16,7 @@ import (
 
 	"proxystack-web/internal/domain"
 	"proxystack-web/internal/domain/validation"
+	"proxystack-web/internal/sshutil"
 )
 
 // Issue 是一条校验问题，Path 为文档内的字段路径（例如 stacks[1].xray.inbounds[0].port），
@@ -53,6 +54,8 @@ var (
 	regionPattern     = regexp.MustCompile(`^[A-Z]{2}$`)
 	sha256Pattern     = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 	hostnamePattern   = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+	sshUserPattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,31}$`)
+	hostFPPattern     = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
 )
 
 // ShadowsocksMethods 是入站允许的 shadowsocks method。
@@ -96,6 +99,7 @@ func Validate(doc *Document) Issues {
 		}
 		validateStack(&issues, doc, path, stack)
 	}
+	validateRemoteHosts(&issues, doc)
 	validateSubscription(&issues, doc)
 	validateSafekeep(&issues, doc.Safekeep)
 	if len(issues) > 0 {
@@ -486,6 +490,50 @@ func validateInbound(issues *Issues, doc *Document, path string, inbound *Inboun
 		if len(inbound.Users) == 0 {
 			issues.add(path+".users", "at least one user is required")
 		}
+	case "vless":
+		if inbound.Network != "" && inbound.Network != "tcp" && inbound.Network != "raw" {
+			issues.add(path+".network", "must be tcp")
+		}
+		if inbound.Flow != "" && inbound.Flow != "xtls-rprx-vision" {
+			issues.add(path+".flow", "must be xtls-rprx-vision")
+		}
+		if inbound.Security != "" && inbound.Security != "reality" {
+			issues.add(path+".security", "must be reality")
+		}
+		if _, _, err := domain.ParseListen(inbound.RealityDest); err != nil {
+			issues.add(path+".reality_dest", "must use host:port format")
+		}
+		if len(inbound.RealityServerNames) == 0 {
+			issues.add(path+".reality_server_names", "at least one server name is required")
+		} else {
+			for snIndex, sn := range inbound.RealityServerNames {
+				if strings.TrimSpace(sn) == "" {
+					issues.add(fmt.Sprintf("%s.reality_server_names[%d]", path, snIndex), "must not be empty")
+				}
+			}
+		}
+		if strings.TrimSpace(inbound.RealityPrivateKey) == "" {
+			issues.add(path+".reality_private_key", "is required")
+		} else if derived, err := domain.DeriveRealityPublicKey(inbound.RealityPrivateKey); err != nil {
+			issues.add(path+".reality_private_key", "%s", err.Error())
+		} else if inbound.RealityPublicKey != "" && inbound.RealityPublicKey != derived {
+			issues.add(path+".reality_public_key", "does not match reality_private_key")
+		}
+		if strings.TrimSpace(inbound.RealityPublicKey) == "" {
+			issues.add(path+".reality_public_key", "is required")
+		}
+		if len(inbound.RealityShortIDs) == 0 {
+			issues.add(path+".reality_short_ids", "at least one short_id is required")
+		} else {
+			for sidIndex, sid := range inbound.RealityShortIDs {
+				if !validRealityShortID(sid) {
+					issues.add(fmt.Sprintf("%s.reality_short_ids[%d]", path, sidIndex), "must be an even-length hex string up to 16 chars")
+				}
+			}
+		}
+		if len(inbound.Users) == 0 {
+			issues.add(path+".users", "at least one user is required")
+		}
 	case "shadowsocks":
 		if !slices.Contains(ShadowsocksMethods, inbound.Method) {
 			issues.add(path+".method", "unsupported method")
@@ -513,7 +561,7 @@ func validateInbound(issues *Issues, doc *Document, path string, inbound *Inboun
 			issues.add(path+".users", "at least one subscription user is required when the inbound is published")
 		}
 	default:
-		issues.add(path+".protocol", "must be vmess, shadowsocks, socks5 or http")
+		issues.add(path+".protocol", "must be vmess, vless, shadowsocks, socks5 or http")
 	}
 	seen := map[string]bool{}
 	for index, ref := range inbound.Users {
@@ -543,7 +591,7 @@ func validateInbound(issues *Issues, doc *Document, path string, inbound *Inboun
 			uuid, password = user.Profiles[profileIndex].UUID, user.Profiles[profileIndex].SSPassword
 		}
 		switch inbound.Protocol {
-		case "vmess":
+		case "vmess", "vless":
 			if uuid == "" {
 				issues.add(refPath+".profile", "profile %s/%s has no uuid", ref.User, profile)
 			}
@@ -630,8 +678,60 @@ func validateMihomo(issues *Issues, doc *Document, path string, stack *Stack) {
 					issues.add(upstreamPath+field, "%s", err.Error())
 				}
 			}
+		case "remote-host":
+			hostIndex := doc.RemoteHostByName(upstream.RemoteHost)
+			if hostIndex < 0 {
+				issues.add(upstreamPath+".remote_host", "remote host does not exist: %s", upstream.RemoteHost)
+				continue
+			}
+			host := doc.RemoteHosts[hostIndex]
+			if upstream.RemoteClient != "" {
+				if upstream.User != "" || upstream.Profile != "" {
+					issues.add(upstreamPath+".remote_client", "cannot be combined with user/profile")
+					continue
+				}
+				found := false
+				for _, client := range host.Clients {
+					if client.Email == upstream.RemoteClient && client.Enabled {
+						found = true
+						break
+					}
+				}
+				if !found {
+					issues.add(upstreamPath+".remote_client", "enabled standalone client %q does not exist on remote host %s", upstream.RemoteClient, host.Name)
+				}
+			} else if upstream.User != "" {
+				profile := upstream.Profile
+				if profile == "" {
+					profile = DefaultProfile
+				}
+				found := false
+				for _, ref := range host.Users {
+					refProfile := ref.Profile
+					if refProfile == "" {
+						refProfile = DefaultProfile
+					}
+					if ref.User == upstream.User && refProfile == profile {
+						found = true
+						break
+					}
+				}
+				if !found {
+					issues.add(upstreamPath+".user", "user %s/%s is not attached to remote host %s", upstream.User, profile, host.Name)
+				}
+			} else {
+				enabledClients := 0
+				for _, c := range host.Clients {
+					if c.Enabled {
+						enabledClients++
+					}
+				}
+				if len(host.Users)+enabledClients != 1 {
+					issues.add(upstreamPath+".user", "select a user or standalone client for remote host %s", host.Name)
+				}
+			}
 		default:
-			issues.add(upstreamPath+".type", "must be raw, xray-inbound or xray-socks5")
+			issues.add(upstreamPath+".type", "must be raw, xray-inbound, xray-socks5 or remote-host")
 		}
 	}
 	for index, group := range mihomo.Groups {
@@ -802,6 +902,159 @@ func validListen(value string) bool {
 
 func validHost(value string) bool {
 	return net.ParseIP(value) != nil || hostnamePattern.MatchString(value)
+}
+
+func validateRemoteHosts(issues *Issues, doc *Document) {
+	hostNames := map[string]bool{}
+	for index := range doc.RemoteHosts {
+		host := &doc.RemoteHosts[index]
+		path := fmt.Sprintf("remote_hosts[%d]", index)
+		checkIdentifier(issues, path+".name", host.Name)
+		if hostNames[host.Name] {
+			issues.add(path+".name", "duplicate remote host name: %s", host.Name)
+		}
+		hostNames[host.Name] = true
+		if host.SSHHost == "" || !validHost(host.SSHHost) {
+			issues.add(path+".ssh_host", "must be an IP address or hostname")
+		}
+		checkPort(issues, path+".ssh_port", host.SSHPort)
+		if !sshUserPattern.MatchString(host.SSHUser) {
+			issues.add(path+".ssh_user", "is not a valid SSH username")
+		}
+		if !sshutil.SupportedHostKeyType(host.HostKeyAlgorithm) {
+			issues.add(path+".host_key_algorithm", "must be ssh-ed25519, ecdsa-sha2-nistp256 or ssh-rsa")
+		}
+		if !hostFPPattern.MatchString(host.HostKeyFingerprint) {
+			issues.add(path+".host_key_fingerprint", "must be an SHA256 SSH fingerprint")
+		}
+		checkEnum(issues, path+".protocol", host.Protocol, "vmess", "vless")
+		if host.Server == "" || !validHost(host.Server) {
+			issues.add(path+".server", "must be a domain name or IP address")
+		}
+		checkPort(issues, path+".port", host.Port)
+		checkPort(issues, path+".api_port", host.APIPort)
+		if host.LogLevel != "" {
+			checkEnum(issues, path+".log_level", host.LogLevel, "debug", "info", "warning", "error", "none")
+		}
+		if host.Region != "" && !regionPattern.MatchString(host.Region) {
+			issues.add(path+".region", "must be a two-letter country code")
+		}
+		checkDisplayTemplate(issues, path+".display_template", host.DisplayTemplate)
+		switch host.Protocol {
+		case "vmess":
+			checkEnum(issues, path+".tls_mode", host.TLSMode, "nginx", "xray")
+			if host.Domain == "" || !validHost(host.Domain) {
+				issues.add(path+".domain", "must be a domain name")
+			}
+			if !strings.HasPrefix(host.WSPath, "/") {
+				issues.add(path+".ws_path", "must start with /")
+			}
+			if host.TLSMode == "nginx" {
+				checkPort(issues, path+".local_port", host.LocalPort)
+			}
+		case "vless":
+			checkEnum(issues, path+".listen_mode", host.ListenMode, "dual", "ipv4", "ipv6")
+			if host.Flow != "" && host.Flow != "xtls-rprx-vision" {
+				issues.add(path+".flow", "must be xtls-rprx-vision")
+			}
+			if _, _, err := domain.ParseListen(host.RealityDest); err != nil {
+				issues.add(path+".reality_dest", "must use host:port format")
+			}
+			if len(host.RealityServerNames) == 0 {
+				issues.add(path+".reality_server_names", "at least one server name is required")
+			}
+			if strings.TrimSpace(host.RealityPrivateKey) == "" {
+				issues.add(path+".reality_private_key", "is required")
+			} else if derived, err := domain.DeriveRealityPublicKey(host.RealityPrivateKey); err != nil {
+				issues.add(path+".reality_private_key", "%s", err.Error())
+			} else if host.RealityPublicKey != "" && host.RealityPublicKey != derived {
+				issues.add(path+".reality_public_key", "does not match reality_private_key")
+			}
+			if strings.TrimSpace(host.RealityPublicKey) == "" {
+				issues.add(path+".reality_public_key", "is required")
+			}
+			if len(host.RealityShortIDs) == 0 {
+				issues.add(path+".reality_short_ids", "at least one short_id is required")
+			} else {
+				for sidIdx, sid := range host.RealityShortIDs {
+					if !validRealityShortID(sid) {
+						issues.add(fmt.Sprintf("%s.reality_short_ids[%d]", path, sidIdx), "must be an even-length hex string up to 16 chars")
+					}
+				}
+			}
+		}
+		seenUsers := map[string]bool{}
+		usedUUIDs := map[string]string{}
+		for refIdx, ref := range host.Users {
+			refPath := fmt.Sprintf("%s.users[%d]", path, refIdx)
+			checkDisplayTemplate(issues, refPath+".display_template", ref.DisplayTemplate)
+			if seenUsers[ref.User] {
+				issues.add(refPath+".user", "user is referenced more than once: %s", ref.User)
+			}
+			seenUsers[ref.User] = true
+			userIdx := doc.UserByName(ref.User)
+			if userIdx < 0 {
+				issues.add(refPath+".user", "user does not exist: %s", ref.User)
+				continue
+			}
+			user := &doc.Users[userIdx]
+			profile := ref.Profile
+			if profile == "" {
+				profile = DefaultProfile
+			}
+			uuid := user.UUID
+			if profile != DefaultProfile {
+				pIdx := slices.IndexFunc(user.Profiles, func(p Profile) bool { return p.Name == profile })
+				if pIdx < 0 {
+					issues.add(refPath+".profile", "profile does not exist: %s", profile)
+					continue
+				}
+				uuid = user.Profiles[pIdx].UUID
+			}
+			if uuid == "" {
+				issues.add(refPath+".profile", "profile %s/%s has no uuid", ref.User, profile)
+				continue
+			}
+			lower := strings.ToLower(uuid)
+			if owner, dup := usedUUIDs[lower]; dup {
+				issues.add(refPath+".user", "duplicate uuid on remote host, also used by %s", owner)
+			}
+			usedUUIDs[lower] = ref.User
+		}
+		seenEmails := map[string]bool{}
+		for cIdx, client := range host.Clients {
+			cPath := fmt.Sprintf("%s.clients[%d]", path, cIdx)
+			if strings.TrimSpace(client.Email) == "" || strings.HasPrefix(client.Email, "-") {
+				issues.add(cPath+".email", "is required and must not start with '-'")
+			} else if _, _, isManaged := domain.ParseUserStatsEmail(client.Email); isManaged {
+				issues.add(cPath+".email", "must not use managed user stats email format")
+			} else if seenEmails[client.Email] {
+				issues.add(cPath+".email", "duplicate client email: %s", client.Email)
+			}
+			seenEmails[client.Email] = true
+			checkUUID(issues, cPath+".uuid", client.UUID, true)
+			if client.UUID != "" {
+				lower := strings.ToLower(client.UUID)
+				if owner, dup := usedUUIDs[lower]; dup {
+					issues.add(cPath+".uuid", "duplicate uuid on remote host, also used by %s", owner)
+				}
+				usedUUIDs[lower] = client.Email
+			}
+		}
+	}
+}
+
+func validRealityShortID(value string) bool {
+	if len(value) == 0 || len(value) > 16 || len(value)%2 != 0 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 // Clone 深拷贝 stack。

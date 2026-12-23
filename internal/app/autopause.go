@@ -66,6 +66,10 @@ func (s *Service) autoPaused(ctx context.Context) domain.DisabledUserSet {
 		if err != nil {
 			return err
 		}
+		remoteHosts, err := q.ListRemoteHosts(ctx)
+		if err != nil {
+			return err
+		}
 		for _, row := range rows {
 			name, ok := names[row.UserID]
 			if !ok {
@@ -76,6 +80,9 @@ func (s *Service) autoPaused(ctx context.Context) domain.DisabledUserSet {
 			}
 			for _, stack := range applied {
 				set.Add(stack.StackName, name)
+			}
+			for _, host := range remoteHosts {
+				set.Add("remote:"+host.Name, name)
 			}
 		}
 		return nil

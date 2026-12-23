@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -431,6 +433,45 @@ type GRPCOptions struct {
 	ServiceName string `json:"service_name,omitempty"`
 }
 
+// RealityOptions 保存订阅或上游节点输出所需的 Reality 客户端参数。
+type RealityOptions struct {
+	PublicKey string `json:"public_key" yaml:"public-key"`
+	ShortID   string `json:"short_id,omitempty" yaml:"short-id,omitempty"`
+}
+
+// RealityConfig 保存 vless reality 服务端配置参数。
+type RealityConfig struct {
+	Dest        string   `json:"dest"`
+	ServerNames []string `json:"server_names"`
+	PrivateKey  string   `json:"private_key"`
+	PublicKey   string   `json:"public_key"`
+	ShortIDs    []string `json:"short_ids"`
+	Fingerprint string   `json:"fingerprint,omitempty"`
+}
+
+// GenerateRealityKeyPair 生成 Xray Reality 使用的 X25519 密钥对（raw base64url 编码）。
+func GenerateRealityKeyPair() (privateKey, publicKey string, err error) {
+	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return "", "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(priv.Bytes()),
+		base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()), nil
+}
+
+// DeriveRealityPublicKey 从 Xray Reality 私钥推导公钥。
+func DeriveRealityPublicKey(privateKey string) (string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(privateKey))
+	if err != nil {
+		return "", fmt.Errorf("reality private key must be raw base64url encoded")
+	}
+	priv, err := ecdh.X25519().NewPrivateKey(raw)
+	if err != nil {
+		return "", fmt.Errorf("reality private key is invalid: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()), nil
+}
+
 // Inbound 保存 xray inbound 配置。
 type Inbound struct {
 	Name            string            `json:"name"`
@@ -449,6 +490,9 @@ type Inbound struct {
 	Users           []InboundUser     `json:"users"`
 	UserRefs        []InboundUserRef  `json:"user_refs"`
 	Network         string            `json:"network"`
+	Flow            string            `json:"flow,omitempty"`
+	Security        string            `json:"security,omitempty"`
+	Reality         *RealityConfig    `json:"reality,omitempty"`
 	Password        string            `json:"password"`
 	Method          string            `json:"method"`
 	WSOpts          *WebSocketOptions `json:"ws_opts"`
@@ -506,12 +550,14 @@ func (i Inbound) Validate() error {
 			return err
 		}
 	}
-	if len(i.Users) > 0 && !i.FromUserRefs && i.Protocol != "vmess" && i.Protocol != "shadowsocks" {
-		return fmt.Errorf("users is only supported for vmess or shadowsocks inbound")
+	if len(i.Users) > 0 && !i.FromUserRefs && i.Protocol != "vmess" && i.Protocol != "vless" && i.Protocol != "shadowsocks" {
+		return fmt.Errorf("users is only supported for vmess, vless or shadowsocks inbound")
 	}
 	switch i.Protocol {
 	case "vmess":
 		return i.validateVmess()
+	case "vless":
+		return i.validateVless()
 	case "shadowsocks":
 		return i.validateShadowsocks()
 	case "socks5", "http":
@@ -565,6 +611,104 @@ func (i Inbound) validateVmess() error {
 		return err
 	}
 	return ensureUnique(tags, "duplicate vmess user tag")
+}
+
+// validateVless 校验 vless reality 多用户字段。
+func (i Inbound) validateVless() error {
+	if i.User != "" || (i.Remark != "" && !i.UsesUserRefs()) {
+		return fmt.Errorf("user and remark must be configured under vless user_refs")
+	}
+	if len(i.Users) == 0 && len(i.UserRefs) == 0 {
+		return fmt.Errorf("user_refs is required for vless inbound")
+	}
+	if i.Network != "" && i.Network != "tcp" && i.Network != "raw" {
+		return fmt.Errorf("vless inbound network only supports tcp")
+	}
+	if i.Flow != "" && i.Flow != "xtls-rprx-vision" {
+		return fmt.Errorf("vless flow only supports xtls-rprx-vision")
+	}
+	if i.Security != "" && i.Security != "reality" {
+		return fmt.Errorf("vless inbound security only supports reality")
+	}
+	if i.Reality == nil {
+		return fmt.Errorf("reality settings are required for vless inbound")
+	}
+	if err := i.Reality.Validate(); err != nil {
+		return err
+	}
+	if err := ensureUnique(userValues(i.Users, func(user InboundUser) string { return user.User }), "duplicate vless user"); err != nil {
+		return err
+	}
+	uuids := make([]string, 0, len(i.Users))
+	tags := make([]string, 0, len(i.Users))
+	baseTag := i.TagOrDefault()
+	for _, user := range i.Users {
+		if err := ValidateIdentifier(user.User, "vless user"); err != nil {
+			return err
+		}
+		if user.UUID == "" {
+			return fmt.Errorf("uuid is required for vless user")
+		}
+		if !uuidPattern.MatchString(user.UUID) {
+			return fmt.Errorf("uuid must be a valid UUID")
+		}
+		uuids = append(uuids, strings.ToLower(user.UUID))
+		if user.Tag != "" {
+			tags = append(tags, user.Tag)
+		} else {
+			tags = append(tags, baseTag+":"+user.User)
+		}
+	}
+	if err := ensureUnique(uuids, "duplicate vless uuid"); err != nil {
+		return err
+	}
+	return ensureUnique(tags, "duplicate vless user tag")
+}
+
+// Validate 校验 Reality 配置字段。
+func (r RealityConfig) Validate() error {
+	if _, _, err := ParseListen(r.Dest); err != nil {
+		return fmt.Errorf("reality dest must use host:port format")
+	}
+	if len(r.ServerNames) == 0 {
+		return fmt.Errorf("reality server_names is required")
+	}
+	for _, name := range r.ServerNames {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("reality server_names must not contain empty values")
+		}
+	}
+	if strings.TrimSpace(r.PrivateKey) == "" {
+		return fmt.Errorf("reality private_key is required")
+	}
+	if _, err := DeriveRealityPublicKey(r.PrivateKey); err != nil {
+		return err
+	}
+	if strings.TrimSpace(r.PublicKey) == "" {
+		return fmt.Errorf("reality public_key is required")
+	}
+	if rawPub, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(r.PublicKey)); err != nil || len(rawPub) != 32 {
+		return fmt.Errorf("reality public_key must be a 32-byte raw base64url key")
+	}
+	if len(r.ShortIDs) == 0 {
+		return fmt.Errorf("reality short_ids is required")
+	}
+	for _, shortID := range r.ShortIDs {
+		if len(shortID) == 0 || len(shortID) > 16 || len(shortID)%2 != 0 || !isHexString(shortID) {
+			return fmt.Errorf("reality short_ids must be even-length hex strings up to 16 chars: %s", shortID)
+		}
+	}
+	return nil
+}
+
+func isHexString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 // validateShadowsocks 校验 shadowsocks 单用户或多用户字段。
@@ -1483,7 +1627,7 @@ func userValues(users []InboundUser, pick func(InboundUser) string) []string {
 
 func validInboundProtocol(protocol string) bool {
 	switch protocol {
-	case "vmess", "shadowsocks", "socks5", "http":
+	case "vmess", "vless", "shadowsocks", "socks5", "http":
 		return true
 	default:
 		return false
@@ -1493,7 +1637,7 @@ func validInboundProtocol(protocol string) bool {
 // SupportsInboundUDPProtocol 判断 inbound 协议是否支持导出 UDP 订阅字段。
 func SupportsInboundUDPProtocol(protocol string) bool {
 	switch protocol {
-	case "vmess", "shadowsocks", "socks5":
+	case "vmess", "vless", "shadowsocks", "socks5":
 		return true
 	default:
 		return false

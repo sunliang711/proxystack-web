@@ -1151,6 +1151,29 @@
         ],
         "type": "object"
       },
+      "ClientEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "alter_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "email": {
+            "type": "string"
+          },
+          "flow": {
+            "type": "string"
+          },
+          "uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "uuid",
+          "email"
+        ],
+        "type": "object"
+      },
       "CollectStatus": {
         "additionalProperties": false,
         "properties": {
@@ -1651,6 +1674,119 @@
           "user",
           "upstream",
           "config"
+        ],
+        "type": "object"
+      },
+      "DiscoveredInstance": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "api_port": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "clients": {
+            "items": {
+              "$ref": "#/components/schemas/ClientEntry"
+            },
+            "type": "array"
+          },
+          "config_path": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "flow": {
+            "type": "string"
+          },
+          "has_handler_service": {
+            "type": "boolean"
+          },
+          "has_stats_service": {
+            "type": "boolean"
+          },
+          "inbound_tag": {
+            "type": "string"
+          },
+          "listen": {
+            "type": "string"
+          },
+          "listen_mode": {
+            "type": "string"
+          },
+          "local_port": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "policy_enabled": {
+            "type": "boolean"
+          },
+          "port": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "preserved_inbounds": {
+            "items": {},
+            "type": "array"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "reality_dest": {
+            "type": "string"
+          },
+          "reality_private_key": {
+            "type": "string"
+          },
+          "reality_public_key": {
+            "type": "string"
+          },
+          "reality_server_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reality_short_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "stats_enabled": {
+            "type": "boolean"
+          },
+          "tls_mode": {
+            "type": "string"
+          },
+          "ws_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "config_path",
+          "active",
+          "enabled",
+          "protocol",
+          "listen",
+          "port",
+          "inbound_tag",
+          "api_port",
+          "has_handler_service",
+          "has_stats_service",
+          "stats_enabled",
+          "policy_enabled",
+          "clients"
         ],
         "type": "object"
       },
@@ -2303,6 +2439,26 @@
         ],
         "type": "object"
       },
+      "HostKeyProbeResult": {
+        "additionalProperties": false,
+        "properties": {
+          "host_key_algorithm": {
+            "type": "string"
+          },
+          "host_key_fingerprint": {
+            "type": "string"
+          },
+          "public_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host_key_algorithm",
+          "host_key_fingerprint",
+          "public_key"
+        ],
+        "type": "object"
+      },
       "IconRef": {
         "additionalProperties": false,
         "properties": {
@@ -2399,6 +2555,7 @@
               "settings",
               "user",
               "stack",
+              "remote_host",
               "manual_node",
               "remote_source",
               "templates",
@@ -2506,6 +2663,9 @@
           "display_template": {
             "type": "string"
           },
+          "flow": {
+            "type": "string"
+          },
           "grpc_service_name": {
             "type": "string"
           },
@@ -2526,6 +2686,7 @@
             "enum": [
               "",
               "raw",
+              "tcp",
               "ws",
               "grpc"
             ],
@@ -2543,16 +2704,48 @@
           "protocol": {
             "enum": [
               "vmess",
+              "vless",
               "shadowsocks",
               "socks5",
               "http"
             ],
             "type": "string"
           },
+          "reality_dest": {
+            "type": "string"
+          },
+          "reality_fingerprint": {
+            "type": "string"
+          },
+          "reality_private_key": {
+            "type": "string"
+          },
+          "reality_public_key": {
+            "type": "string"
+          },
+          "reality_server_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reality_short_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "region": {
             "type": "string"
           },
           "remark": {
+            "type": "string"
+          },
+          "security": {
+            "enum": [
+              "",
+              "reality"
+            ],
             "type": "string"
           },
           "server": {
@@ -2591,6 +2784,14 @@
           "sub",
           "udp",
           "network",
+          "flow",
+          "security",
+          "reality_dest",
+          "reality_server_names",
+          "reality_private_key",
+          "reality_public_key",
+          "reality_short_ids",
+          "reality_fingerprint",
           "ws_path",
           "ws_headers",
           "grpc_service_name",
@@ -2646,6 +2847,65 @@
           "port",
           "sub",
           "users"
+        ],
+        "type": "object"
+      },
+      "InspectResult": {
+        "additionalProperties": false,
+        "properties": {
+          "arch": {
+            "type": "string"
+          },
+          "instances": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredInstance"
+            },
+            "type": "array"
+          },
+          "legacy_traffic_timers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "nginx_active": {
+            "type": "boolean"
+          },
+          "nginx_installed": {
+            "type": "boolean"
+          },
+          "os": {
+            "type": "string"
+          },
+          "public_ipv4": {
+            "type": "string"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/Stage"
+            },
+            "type": "array"
+          },
+          "sudo": {
+            "type": "boolean"
+          },
+          "xray_installed": {
+            "type": "boolean"
+          },
+          "xray_version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stages",
+          "os",
+          "arch",
+          "sudo",
+          "xray_installed",
+          "nginx_installed",
+          "nginx_active",
+          "legacy_traffic_timers",
+          "instances"
         ],
         "type": "object"
       },
@@ -2958,6 +3218,12 @@
             "format": "int64",
             "type": "integer"
           },
+          "remote_hosts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Bytes"
+            },
+            "type": "object"
+          },
           "stacks": {
             "additionalProperties": {
               "$ref": "#/components/schemas/Bytes"
@@ -3157,6 +3423,9 @@
               "null"
             ]
           },
+          "flow": {
+            "type": "string"
+          },
           "grpc_service_name": {
             "type": "string"
           },
@@ -3178,6 +3447,7 @@
             "enum": [
               "",
               "raw",
+              "tcp",
               "ws",
               "grpc"
             ],
@@ -3196,10 +3466,23 @@
             "enum": [
               "",
               "vmess",
+              "vless",
               "shadowsocks",
               "socks5",
               "http"
             ],
+            "type": "string"
+          },
+          "reality_fingerprint": {
+            "type": "string"
+          },
+          "reality_public_key": {
+            "type": "string"
+          },
+          "reality_servername": {
+            "type": "string"
+          },
+          "reality_short_id": {
             "type": "string"
           },
           "region": {
@@ -3213,6 +3496,9 @@
           },
           "tag": {
             "type": "string"
+          },
+          "tls": {
+            "type": "boolean"
           },
           "udp": {
             "type": "boolean"
@@ -3244,6 +3530,12 @@
           "region",
           "udp",
           "uuid",
+          "flow",
+          "tls",
+          "reality_servername",
+          "reality_public_key",
+          "reality_short_id",
+          "reality_fingerprint",
           "network",
           "ws_path",
           "ws_headers",
@@ -3658,6 +3950,88 @@
         ],
         "type": "object"
       },
+      "OverviewRemoteClient": {
+        "additionalProperties": false,
+        "properties": {
+          "down": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "email": {
+            "type": "string"
+          },
+          "up": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "email",
+          "up",
+          "down"
+        ],
+        "type": "object"
+      },
+      "OverviewRemoteHost": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "host_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "month": {
+            "$ref": "#/components/schemas/OverviewRemoteHostPeriod"
+          },
+          "name": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "today": {
+            "$ref": "#/components/schemas/OverviewRemoteHostPeriod"
+          }
+        },
+        "required": [
+          "host_id",
+          "name",
+          "protocol",
+          "deleted",
+          "today",
+          "month"
+        ],
+        "type": "object"
+      },
+      "OverviewRemoteHostPeriod": {
+        "additionalProperties": false,
+        "properties": {
+          "by_client": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewRemoteClient"
+            },
+            "type": "array"
+          },
+          "clients": {
+            "$ref": "#/components/schemas/Bytes"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Bytes"
+          },
+          "users": {
+            "$ref": "#/components/schemas/Bytes"
+          }
+        },
+        "required": [
+          "total",
+          "users",
+          "clients",
+          "by_client"
+        ],
+        "type": "object"
+      },
       "OverviewStack": {
         "additionalProperties": false,
         "properties": {
@@ -3987,6 +4361,25 @@
           "xray",
           "mihomo",
           "errors"
+        ],
+        "type": "object"
+      },
+      "ProbeHostKeyInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ssh_host": {
+            "type": "string"
+          },
+          "ssh_port": {
+            "format": "int64",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ssh_host",
+          "ssh_port"
         ],
         "type": "object"
       },
@@ -4532,6 +4925,26 @@
         ],
         "type": "object"
       },
+      "RealityKeyPairOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "private_key": {
+            "type": "string"
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "short_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "private_key",
+          "public_key",
+          "short_id"
+        ],
+        "type": "object"
+      },
       "ReconcileOutputBody": {
         "additionalProperties": false,
         "properties": {
@@ -4615,6 +5028,473 @@
         },
         "required": [
           "releases"
+        ],
+        "type": "object"
+      },
+      "RemoteHost": {
+        "additionalProperties": false,
+        "properties": {
+          "acme_email": {
+            "type": "string"
+          },
+          "api_port": {
+            "format": "int64",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "clients": {
+            "items": {
+              "$ref": "#/components/schemas/RemoteHostClient"
+            },
+            "type": "array"
+          },
+          "direct_sub": {
+            "type": "boolean"
+          },
+          "direct_suffix": {
+            "type": "string"
+          },
+          "display_template": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "flow": {
+            "type": "string"
+          },
+          "host_key_algorithm": {
+            "type": "string"
+          },
+          "host_key_fingerprint": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "inbound_tag": {
+            "type": "string"
+          },
+          "listen_mode": {
+            "enum": [
+              "",
+              "dual",
+              "ipv4",
+              "ipv6"
+            ],
+            "type": "string"
+          },
+          "local_port": {
+            "format": "int64",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "log_level": {
+            "enum": [
+              "",
+              "debug",
+              "info",
+              "warning",
+              "error",
+              "none"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "port": {
+            "format": "int64",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "preserved_inbounds": {
+            "items": {
+              "additionalProperties": true,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "type": "array"
+          },
+          "protocol": {
+            "enum": [
+              "vmess",
+              "vless"
+            ],
+            "type": "string"
+          },
+          "reality_dest": {
+            "type": "string"
+          },
+          "reality_fingerprint": {
+            "type": "string"
+          },
+          "reality_private_key": {
+            "type": "string"
+          },
+          "reality_public_key": {
+            "type": "string"
+          },
+          "reality_server_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reality_short_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "region": {
+            "type": "string"
+          },
+          "remark": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "ssh_host": {
+            "type": "string"
+          },
+          "ssh_port": {
+            "format": "int64",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "ssh_user": {
+            "type": "string"
+          },
+          "tls_mode": {
+            "enum": [
+              "",
+              "nginx",
+              "xray"
+            ],
+            "type": "string"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/UserRef"
+            },
+            "type": "array"
+          },
+          "ws_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "enabled",
+          "ssh_host",
+          "ssh_port",
+          "ssh_user",
+          "host_key_algorithm",
+          "host_key_fingerprint",
+          "protocol",
+          "server",
+          "port",
+          "api_port",
+          "direct_sub",
+          "users",
+          "clients"
+        ],
+        "type": "object"
+      },
+      "RemoteHostAdoptInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "instance": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance"
+        ],
+        "type": "object"
+      },
+      "RemoteHostClient": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          },
+          "uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "uuid",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "RemoteHostClientConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "clash_yaml": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "shadowrocket": {
+            "type": "string"
+          },
+          "share_uri": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "protocol",
+          "clash_yaml",
+          "shadowrocket",
+          "share_uri"
+        ],
+        "type": "object"
+      },
+      "RemoteHostView": {
+        "additionalProperties": false,
+        "properties": {
+          "acme_email": {
+            "type": "string"
+          },
+          "api_port": {
+            "format": "int64",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "applying": {
+            "type": "boolean"
+          },
+          "authorized_keys_entry": {
+            "type": "string"
+          },
+          "clients": {
+            "items": {
+              "$ref": "#/components/schemas/RemoteHostClient"
+            },
+            "type": "array"
+          },
+          "direct_sub": {
+            "type": "boolean"
+          },
+          "direct_suffix": {
+            "type": "string"
+          },
+          "display_template": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "flow": {
+            "type": "string"
+          },
+          "host_key_algorithm": {
+            "type": "string"
+          },
+          "host_key_fingerprint": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "inbound_tag": {
+            "type": "string"
+          },
+          "last_apply_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_apply_error": {
+            "type": "string"
+          },
+          "last_inspect": {
+            "$ref": "#/components/schemas/InspectResult"
+          },
+          "last_inspect_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_inspect_error": {
+            "type": "string"
+          },
+          "listen_mode": {
+            "enum": [
+              "",
+              "dual",
+              "ipv4",
+              "ipv6"
+            ],
+            "type": "string"
+          },
+          "local_port": {
+            "format": "int64",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "log_level": {
+            "enum": [
+              "",
+              "debug",
+              "info",
+              "warning",
+              "error",
+              "none"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pending": {
+            "type": "boolean"
+          },
+          "port": {
+            "format": "int64",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "preserved_inbounds": {
+            "items": {
+              "additionalProperties": true,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "type": "array"
+          },
+          "protocol": {
+            "enum": [
+              "vmess",
+              "vless"
+            ],
+            "type": "string"
+          },
+          "reality_dest": {
+            "type": "string"
+          },
+          "reality_fingerprint": {
+            "type": "string"
+          },
+          "reality_private_key": {
+            "type": "string"
+          },
+          "reality_public_key": {
+            "type": "string"
+          },
+          "reality_server_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reality_short_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "region": {
+            "type": "string"
+          },
+          "remark": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "service_name": {
+            "type": "string"
+          },
+          "ssh_host": {
+            "type": "string"
+          },
+          "ssh_port": {
+            "format": "int64",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "ssh_user": {
+            "type": "string"
+          },
+          "tls_mode": {
+            "enum": [
+              "",
+              "nginx",
+              "xray"
+            ],
+            "type": "string"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/UserRef"
+            },
+            "type": "array"
+          },
+          "ws_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_name",
+          "pending",
+          "applying",
+          "last_inspect_at",
+          "last_inspect_error",
+          "last_apply_at",
+          "last_apply_error",
+          "name",
+          "enabled",
+          "ssh_host",
+          "ssh_port",
+          "ssh_user",
+          "host_key_algorithm",
+          "host_key_fingerprint",
+          "protocol",
+          "server",
+          "port",
+          "api_port",
+          "direct_sub",
+          "users",
+          "clients"
         ],
         "type": "object"
       },
@@ -5595,6 +6475,13 @@
             },
             "type": "array"
           },
+          "kind": {
+            "enum": [
+              "stack",
+              "remote_host"
+            ],
+            "type": "string"
+          },
           "recent": {
             "$ref": "#/components/schemas/Bytes"
           },
@@ -5611,6 +6498,7 @@
         },
         "required": [
           "stack_id",
+          "kind",
           "stack",
           "today",
           "recent",
@@ -6507,6 +7395,18 @@
           "month": {
             "$ref": "#/components/schemas/OverviewPeriod"
           },
+          "remote_host_statuses": {
+            "items": {
+              "$ref": "#/components/schemas/CollectStatus"
+            },
+            "type": "array"
+          },
+          "remote_hosts": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewRemoteHost"
+            },
+            "type": "array"
+          },
           "stacks": {
             "items": {
               "$ref": "#/components/schemas/CollectStatus"
@@ -6542,7 +7442,9 @@
           "top_today",
           "top_month",
           "by_stack",
+          "remote_hosts",
           "stacks",
+          "remote_host_statuses",
           "gaps"
         ],
         "type": "object"
@@ -6827,7 +7729,9 @@
             "enum": [
               "total",
               "user",
+              "client",
               "stack",
+              "remote_host",
               "profile",
               "unknown",
               "relay",
@@ -6980,6 +7884,14 @@
             "description": "引用用户的档案；空表示 default",
             "type": "string"
           },
+          "remote_client": {
+            "description": "remote-host 类型的独立客户端 email；与 User 二选一",
+            "type": "string"
+          },
+          "remote_host": {
+            "description": "remote-host 类型的目标远端主机名",
+            "type": "string"
+          },
           "stack": {
             "description": "引用类型的目标 stack",
             "type": "string"
@@ -6988,12 +7900,13 @@
             "enum": [
               "raw",
               "xray-inbound",
-              "xray-socks5"
+              "xray-socks5",
+              "remote-host"
             ],
             "type": "string"
           },
           "user": {
-            "description": "VMess/Shadowsocks 引用使用的入站用户",
+            "description": "VMess/VLESS/Shadowsocks 引用使用的入站用户",
             "type": "string"
           }
         },
@@ -9627,6 +10540,42 @@
         ]
       }
     },
+    "/api/crypto/reality-keypair": {
+      "post": {
+        "operationId": "generateRealityKeyPair",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RealityKeyPairOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "生成 X25519 Reality 密钥对与 ShortID",
+        "tags": [
+          "remote-hosts"
+        ]
+      }
+    },
     "/api/deps": {
       "get": {
         "operationId": "getDeps",
@@ -10799,6 +11748,629 @@
         ]
       }
     },
+    "/api/remote-hosts": {
+      "get": {
+        "operationId": "listRemoteHosts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RemoteHostView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "远端主机列表",
+        "tags": [
+          "remote-hosts"
+        ]
+      },
+      "post": {
+        "operationId": "createRemoteHost",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteHost"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteHostView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "创建远端主机",
+        "tags": [
+          "remote-hosts"
+        ]
+      }
+    },
+    "/api/remote-hosts/{id}": {
+      "delete": {
+        "operationId": "deleteRemoteHost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "删除远端主机",
+        "tags": [
+          "remote-hosts"
+        ]
+      },
+      "get": {
+        "operationId": "getRemoteHost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteHostView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "查看远端主机详情",
+        "tags": [
+          "remote-hosts"
+        ]
+      },
+      "put": {
+        "operationId": "updateRemoteHost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteHost"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteHostView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "更新远端主机配置",
+        "tags": [
+          "remote-hosts"
+        ]
+      }
+    },
+    "/api/remote-hosts/{id}/adopt": {
+      "post": {
+        "operationId": "adoptRemoteHost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteHostAdoptInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteHostView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "从探测结果导入存量 Xray 配置与独立客户端",
+        "tags": [
+          "remote-hosts"
+        ]
+      }
+    },
+    "/api/remote-hosts/{id}/apply": {
+      "post": {
+        "operationId": "applyRemoteHost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskIDOutputBody"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "通过 SSH 部署或更新远端主机节点（后台任务）",
+        "tags": [
+          "remote-hosts"
+        ]
+      }
+    },
+    "/api/remote-hosts/{id}/clients": {
+      "post": {
+        "operationId": "addRemoteHostClient",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteHostClient"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteHostView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "添加独立客户端并热同步到远端主机",
+        "tags": [
+          "remote-hosts"
+        ]
+      }
+    },
+    "/api/remote-hosts/{id}/clients/{client_id}": {
+      "delete": {
+        "operationId": "deleteRemoteHostClient",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteHostView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "删除独立客户端并热移除",
+        "tags": [
+          "remote-hosts"
+        ]
+      },
+      "put": {
+        "operationId": "updateRemoteHostClient",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteHostClient"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteHostView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "修改独立客户端并热同步到远端主机",
+        "tags": [
+          "remote-hosts"
+        ]
+      }
+    },
+    "/api/remote-hosts/{id}/clients/{client_id}/config": {
+      "get": {
+        "operationId": "getRemoteHostClientConfig",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteHostClientConfig"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "导出独立客户端连接配置（记入审计日志）",
+        "tags": [
+          "remote-hosts"
+        ]
+      }
+    },
+    "/api/remote-hosts/{id}/inspect": {
+      "post": {
+        "operationId": "inspectRemoteHost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "SSH 探测远端主机环境与存量 Xray 实例",
+        "tags": [
+          "remote-hosts"
+        ]
+      }
+    },
     "/api/remote-sources": {
       "get": {
         "operationId": "listRemoteSources",
@@ -11430,6 +13002,122 @@
         "summary": "启动、停止或重启 stack 的服务",
         "tags": [
           "runtime"
+        ]
+      }
+    },
+    "/api/ssh/host-key": {
+      "post": {
+        "operationId": "probeSSHHostKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeHostKeyInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostKeyProbeResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "探测目标 SSH 主机的公钥与指纹",
+        "tags": [
+          "remote-hosts"
+        ]
+      }
+    },
+    "/api/ssh/identity": {
+      "get": {
+        "operationId": "getPanelSSHIdentity",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SSHPublishIdentityView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "查看全系统共用的面板 SSH 公钥",
+        "tags": [
+          "remote-hosts"
+        ]
+      },
+      "post": {
+        "operationId": "generatePanelSSHIdentity",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SSHPublishIdentityView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "生成全系统共用的面板 SSH 密钥",
+        "tags": [
+          "remote-hosts"
         ]
       }
     },
@@ -14067,7 +15755,8 @@
               "description": "统计视角",
               "enum": [
                 "user",
-                "stack"
+                "stack",
+                "remote_host"
               ],
               "type": "string"
             }
@@ -14187,7 +15876,8 @@
               "description": "统计视角",
               "enum": [
                 "user",
-                "stack"
+                "stack",
+                "remote_host"
               ],
               "type": "string"
             }

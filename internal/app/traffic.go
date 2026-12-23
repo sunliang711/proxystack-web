@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -14,10 +15,13 @@ import (
 	"proxystack-web/internal/configdoc"
 	"proxystack-web/internal/domain"
 	"proxystack-web/internal/events"
+	"proxystack-web/internal/remotehost"
+	"proxystack-web/internal/sshutil"
 	"proxystack-web/internal/store"
 	"proxystack-web/internal/store/dbq"
 	"proxystack-web/internal/traffic"
 	"proxystack-web/internal/units"
+	"proxystack-web/internal/xrayapi"
 )
 
 const (
@@ -45,11 +49,12 @@ type CollectStatus struct {
 
 // LivePoint 是一次采集算出的实时速率（字节/秒）。
 type LivePoint struct {
-	At     time.Time                `json:"at"`
-	Up     int64                    `json:"up"`
-	Down   int64                    `json:"down"`
-	Stacks map[string]traffic.Bytes `json:"stacks"`
-	Users  map[int64]UserLivePoint  `json:"users"`
+	At          time.Time                `json:"at"`
+	Up          int64                    `json:"up"`
+	Down        int64                    `json:"down"`
+	Stacks      map[string]traffic.Bytes `json:"stacks"`
+	RemoteHosts map[string]traffic.Bytes `json:"remote_hosts,omitempty"`
+	Users       map[int64]UserLivePoint  `json:"users"`
 }
 
 type collectTarget struct {
@@ -205,7 +210,7 @@ func (s *Service) collectTraffic(ctx context.Context) {
 		return
 	}
 	now := s.Now()
-	point := LivePoint{At: now, Stacks: map[string]traffic.Bytes{}, Users: map[int64]UserLivePoint{}}
+	point := LivePoint{At: now, Stacks: map[string]traffic.Bytes{}, RemoteHosts: map[string]traffic.Bytes{}, Users: map[int64]UserLivePoint{}}
 	var total traffic.Bytes
 	statuses := map[int64]CollectStatus{}
 	deltas := []traffic.Delta{}
@@ -249,6 +254,12 @@ func (s *Service) collectTraffic(ctx context.Context) {
 		checks = append(checks, check)
 		statuses[target.stackID] = status
 	}
+	remoteDeltas, remoteChecks, remoteStatuses := s.collectRemoteHostTraffic(ctx, now, known, &point, &total)
+	deltas = append(deltas, remoteDeltas...)
+	checks = append(checks, remoteChecks...)
+	for id, st := range remoteStatuses {
+		statuses[id] = st
+	}
 	s.recordTrafficGaps(ctx, settings, now, checks)
 
 	s.traffic.mu.Lock()
@@ -274,6 +285,9 @@ func (s *Service) collectTraffic(ctx context.Context) {
 			point.Up, point.Down = total.Up/elapsed, total.Down/elapsed
 			for name, bytes := range point.Stacks {
 				point.Stacks[name] = traffic.Bytes{Up: bytes.Up / elapsed, Down: bytes.Down / elapsed}
+			}
+			for name, bytes := range point.RemoteHosts {
+				point.RemoteHosts[name] = traffic.Bytes{Up: bytes.Up / elapsed, Down: bytes.Down / elapsed}
 			}
 			for id, user := range point.Users {
 				user.Up, user.Down = user.Up/elapsed, user.Down/elapsed
@@ -643,4 +657,143 @@ func csvField(value string) string {
 		return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
 	}
 	return value
+}
+
+func (s *Service) collectRemoteHostTraffic(ctx context.Context, now time.Time, known map[int64]bool, point *LivePoint, total *traffic.Bytes) ([]traffic.Delta, []gapCheck, map[int64]CollectStatus) {
+	if s.RemoteHost == nil {
+		return nil, nil, nil
+	}
+	doc, err := s.LoadConfig(ctx)
+	if err != nil || len(doc.RemoteHosts) == 0 {
+		return nil, nil, nil
+	}
+	var rows []dbq.RemoteHost
+	if err := s.Store.InTx(ctx, func(q *dbq.Queries) (err error) {
+		rows, err = q.ListRemoteHosts(ctx)
+		return err
+	}); err != nil {
+		return nil, nil, nil
+	}
+	byID := map[int64]dbq.RemoteHost{}
+	for _, r := range rows {
+		byID[r.ID] = r
+	}
+	type remoteTarget struct {
+		host       configdoc.RemoteHost
+		standalone map[string]bool
+		statsOK    bool
+	}
+	targets := []remoteTarget{}
+	for _, host := range doc.RemoteHosts {
+		if !host.Enabled {
+			continue
+		}
+		row, ok := byID[host.ID]
+		if !ok {
+			continue
+		}
+		statsOK := row.LastApplyAt > 0
+		if !statsOK && row.LastInspectJson != "" {
+			var inspect remotehost.InspectResult
+			if json.Unmarshal([]byte(row.LastInspectJson), &inspect) == nil {
+				for _, inst := range inspect.Instances {
+					if inst.Protocol == host.Protocol && inst.Active && inst.HasStatsService && inst.StatsEnabled {
+						statsOK = true
+						break
+					}
+				}
+			}
+		}
+		if !statsOK {
+			continue
+		}
+		standalone := map[string]bool{}
+		for _, c := range host.Clients {
+			standalone[c.Email] = true
+		}
+		targets = append(targets, remoteTarget{host: host, standalone: standalone, statsOK: statsOK})
+	}
+	if len(targets) == 0 {
+		return nil, nil, nil
+	}
+	seed, err := s.loadPanelSSHSeed(ctx)
+	if err != nil {
+		return nil, nil, nil
+	}
+	identity := sshutil.Identity{Seed: seed}
+
+	type queryRes struct {
+		target remoteTarget
+		stats  []xrayapi.Stat
+		err    error
+	}
+	results := make([]queryRes, len(targets))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for i, target := range targets {
+		wg.Add(1)
+		go func(idx int, t remoteTarget) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			qCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			stats, qErr := s.RemoteHost.QueryStats(qCtx, identity, remoteEndpoint(t.host), t.host.APIPort)
+			results[idx] = queryRes{target: t, stats: stats, err: qErr}
+		}(i, target)
+	}
+	wg.Wait()
+
+	var deltas []traffic.Delta
+	var checks []gapCheck
+	statuses := map[int64]CollectStatus{}
+	for _, res := range results {
+		trafficID := -res.target.host.ID
+		status := CollectStatus{StackID: trafficID, Stack: res.target.host.Name, LastAt: now}
+		check := gapCheck{stackID: trafficID}
+		if res.err != nil {
+			status.Error = res.err.Error()
+			check.result = gapFailed
+			check.reason = status.Error
+			checks = append(checks, check)
+			statuses[trafficID] = status
+			continue
+		}
+		check.result = gapCollected
+		delta := traffic.ParseWithStandalone(
+			trafficID,
+			res.stats,
+			func(id int64) bool { return known[id] },
+			func(email string) bool { return res.target.standalone[email] },
+		)
+		// 如果远端主机尚未重新应用入站 tag，入站合计回退为 user+client 之和，保证总览与图表仍有数值。
+		if delta.Stack.Total() == 0 {
+			for key, b := range delta.Details {
+				if key.Scope == traffic.ScopeUser || key.Scope == traffic.ScopeClient {
+					delta.Stack.Add(b)
+				}
+			}
+			if delta.Stack.Total() > 0 {
+				key := traffic.Key{StackID: trafficID, Scope: traffic.ScopeInbound, Subject: remotehost.ServiceNameFor(res.target.host.Protocol)}
+				val := delta.Details[key]
+				val.Add(delta.Stack)
+				delta.Details[key] = val
+			}
+		}
+		deltas = append(deltas, delta)
+		point.RemoteHosts[res.target.host.Name] = delta.Stack
+		for id, bytes := range delta.Users {
+			user := point.Users[id]
+			if user.Stacks == nil {
+				user.Stacks = map[string]traffic.Bytes{}
+			}
+			user.Bytes.Add(bytes)
+			user.Stacks["remote:"+res.target.host.Name] = bytes
+			point.Users[id] = user
+		}
+		total.Add(delta.Stack)
+		checks = append(checks, check)
+		statuses[trafficID] = status
+	}
+	return deltas, checks, statuses
 }

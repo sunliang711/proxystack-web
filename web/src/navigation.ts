@@ -40,6 +40,7 @@ export const navGroups: { key: string; label: string; items: NavItem[] }[] = [
     label: '代理',
     items: [
       { name: 'stacks', label: 'Stack', icon: LayersOutline },
+      { name: 'remote-hosts', label: '远端主机', icon: LayersOutline },
       { name: 'users', label: '用户', icon: PeopleOutline },
     ],
   },

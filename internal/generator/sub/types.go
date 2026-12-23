@@ -25,24 +25,29 @@ const (
 var regionPattern = regexp.MustCompile(`^[A-Z]{2}$`)
 
 var nodeKnownFields = map[string]bool{
-	"id":        true,
-	"user":      true,
-	"protocol":  true,
-	"server":    true,
-	"port":      true,
-	"tag":       true,
-	"remark":    true,
-	"uuid":      true,
-	"network":   true,
-	"ws_opts":   true,
-	"grpc_opts": true,
-	"method":    true,
-	"cipher":    true,
-	"password":  true,
-	"udp":       true,
-	"auth":      true,
-	"region":    true,
-	"direct":    true,
+	"id":                 true,
+	"user":               true,
+	"protocol":           true,
+	"server":             true,
+	"port":               true,
+	"tag":                true,
+	"remark":             true,
+	"uuid":               true,
+	"network":            true,
+	"flow":               true,
+	"tls":                true,
+	"servername":         true,
+	"client_fingerprint": true,
+	"reality_opts":       true,
+	"ws_opts":            true,
+	"grpc_opts":          true,
+	"method":             true,
+	"cipher":             true,
+	"password":           true,
+	"udp":                true,
+	"auth":               true,
+	"region":             true,
+	"direct":             true,
 }
 
 var authKnownFields = map[string]bool{
@@ -95,24 +100,29 @@ func (a Auth) Validate() error {
 
 // Node 是 agent 和 sub 之间传递的单个订阅节点。
 type Node struct {
-	ID       string                   `json:"id" yaml:"id"`
-	User     string                   `json:"user" yaml:"user"`
-	Direct   bool                     `json:"direct,omitempty" yaml:"direct,omitempty"`
-	Protocol string                   `json:"protocol" yaml:"protocol"`
-	Server   string                   `json:"server" yaml:"server"`
-	Port     int                      `json:"port" yaml:"port"`
-	Tag      string                   `json:"tag" yaml:"tag"`
-	Remark   string                   `json:"remark" yaml:"remark"`
-	UUID     string                   `json:"uuid,omitempty" yaml:"uuid,omitempty"`
-	Network  string                   `json:"network,omitempty" yaml:"network,omitempty"`
-	WSOpts   *domain.WebSocketOptions `json:"ws_opts,omitempty" yaml:"ws_opts,omitempty"`
-	GRPCOpts *domain.GRPCOptions      `json:"grpc_opts,omitempty" yaml:"grpc_opts,omitempty"`
-	Method   string                   `json:"method,omitempty" yaml:"method,omitempty"`
-	Cipher   string                   `json:"cipher,omitempty" yaml:"cipher,omitempty"`
-	Password string                   `json:"password,omitempty" yaml:"password,omitempty"`
-	UDP      *bool                    `json:"udp,omitempty" yaml:"udp,omitempty"`
-	Auth     *Auth                    `json:"auth,omitempty" yaml:"auth,omitempty"`
-	Region   string                   `json:"region,omitempty" yaml:"region,omitempty"`
+	ID          string                   `json:"id" yaml:"id"`
+	User        string                   `json:"user" yaml:"user"`
+	Direct      bool                     `json:"direct,omitempty" yaml:"direct,omitempty"`
+	Protocol    string                   `json:"protocol" yaml:"protocol"`
+	Server      string                   `json:"server" yaml:"server"`
+	Port        int                      `json:"port" yaml:"port"`
+	Tag         string                   `json:"tag" yaml:"tag"`
+	Remark      string                   `json:"remark" yaml:"remark"`
+	UUID        string                   `json:"uuid,omitempty" yaml:"uuid,omitempty"`
+	Network     string                   `json:"network,omitempty" yaml:"network,omitempty"`
+	Flow        string                   `json:"flow,omitempty" yaml:"flow,omitempty"`
+	TLS         *bool                    `json:"tls,omitempty" yaml:"tls,omitempty"`
+	ServerName  string                   `json:"servername,omitempty" yaml:"servername,omitempty"`
+	Fingerprint string                   `json:"client_fingerprint,omitempty" yaml:"client_fingerprint,omitempty"`
+	RealityOpts *domain.RealityOptions   `json:"reality_opts,omitempty" yaml:"reality_opts,omitempty"`
+	WSOpts      *domain.WebSocketOptions `json:"ws_opts,omitempty" yaml:"ws_opts,omitempty"`
+	GRPCOpts    *domain.GRPCOptions      `json:"grpc_opts,omitempty" yaml:"grpc_opts,omitempty"`
+	Method      string                   `json:"method,omitempty" yaml:"method,omitempty"`
+	Cipher      string                   `json:"cipher,omitempty" yaml:"cipher,omitempty"`
+	Password    string                   `json:"password,omitempty" yaml:"password,omitempty"`
+	UDP         *bool                    `json:"udp,omitempty" yaml:"udp,omitempty"`
+	Auth        *Auth                    `json:"auth,omitempty" yaml:"auth,omitempty"`
+	Region      string                   `json:"region,omitempty" yaml:"region,omitempty"`
 
 	rawFields []yamlNodePair
 }
@@ -338,6 +348,13 @@ func (n Node) Validate() error {
 		}
 		if n.Network == "" {
 			return fmt.Errorf("network is required for vmess node")
+		}
+	case "vless":
+		if n.UUID == "" {
+			return fmt.Errorf("uuid is required for vless node")
+		}
+		if n.Network == "" {
+			return fmt.Errorf("network is required for vless node")
 		}
 	case "shadowsocks":
 		if n.Password == "" {
@@ -626,6 +643,21 @@ func grpcOptionsToClashYAML(options *domain.GRPCOptions) *yaml.Node {
 	return yamlMapping(pairs...)
 }
 
+func realityOptionsToYAML(options *domain.RealityOptions, clash bool) *yaml.Node {
+	pairs := make([]yamlNodePair, 0, 2)
+	pubKeyName, shortIDName := "public_key", "short_id"
+	if clash {
+		pubKeyName, shortIDName = "public-key", "short-id"
+	}
+	if options.PublicKey != "" {
+		pairs = append(pairs, yamlPair(pubKeyName, yamlString(options.PublicKey)))
+	}
+	if options.ShortID != "" {
+		pairs = append(pairs, yamlPair(shortIDName, yamlString(options.ShortID)))
+	}
+	return yamlMapping(pairs...)
+}
+
 func nodesToYAML(nodes []Node) *yaml.Node {
 	rendered := make([]*yaml.Node, 0, len(nodes))
 	for _, node := range nodes {
@@ -650,6 +682,21 @@ func nodesToYAML(nodes []Node) *yaml.Node {
 		}
 		if node.Network != "" {
 			pairs = append(pairs, yamlPair("network", yamlString(node.Network)))
+		}
+		if node.Flow != "" {
+			pairs = append(pairs, yamlPair("flow", yamlString(node.Flow)))
+		}
+		if node.TLS != nil {
+			pairs = append(pairs, yamlPair("tls", yamlBool(*node.TLS)))
+		}
+		if node.ServerName != "" {
+			pairs = append(pairs, yamlPair("servername", yamlString(node.ServerName)))
+		}
+		if node.Fingerprint != "" {
+			pairs = append(pairs, yamlPair("client_fingerprint", yamlString(node.Fingerprint)))
+		}
+		if node.RealityOpts != nil {
+			pairs = append(pairs, yamlPair("reality_opts", realityOptionsToYAML(node.RealityOpts, false)))
 		}
 		if node.WSOpts != nil {
 			pairs = append(pairs, yamlPair("ws_opts", websocketOptionsToYAML(node.WSOpts)))
@@ -978,7 +1025,7 @@ func normalizeDirectProtocol(value string) string {
 // supportsSubscriptionUDPProtocol 判断默认订阅节点协议是否支持 udp 字段。
 func supportsSubscriptionUDPProtocol(protocol string) bool {
 	switch protocol {
-	case "vmess", "shadowsocks", "socks5":
+	case "vmess", "vless", "shadowsocks", "socks5":
 		return true
 	default:
 		return false

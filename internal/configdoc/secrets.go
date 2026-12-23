@@ -89,12 +89,20 @@ func secretFields(doc *Document) []secretField {
 			fields = append(fields,
 				secretField{&inbound.Password, func() string { return RandomShadowsocksKey(method) }},
 				secretField{&inbound.AuthPassword, RandomPassword},
+				secretField{&inbound.RealityPrivateKey, nil},
 			)
 		}
 		for _, listener := range []*Listener{&stack.Mihomo.Socks, &stack.Mihomo.HTTP} {
 			for accountIndex := range listener.Accounts {
 				fields = append(fields, secretField{&listener.Accounts[accountIndex].Password, RandomPassword})
 			}
+		}
+	}
+	for hostIndex := range doc.RemoteHosts {
+		host := &doc.RemoteHosts[hostIndex]
+		fields = append(fields, secretField{&host.RealityPrivateKey, nil})
+		for clientIndex := range host.Clients {
+			fields = append(fields, secretField{&host.Clients[clientIndex].UUID, RandomUUID})
 		}
 	}
 	return fields

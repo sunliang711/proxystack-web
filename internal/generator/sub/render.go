@@ -219,6 +219,34 @@ func RenderClashProxy(node Node) *yaml.Node {
 		if node.GRPCOpts != nil {
 			pairs = append(pairs, yamlPair("grpc-opts", grpcOptionsToClashYAML(node.GRPCOpts)))
 		}
+	case "vless":
+		network := firstNonEmpty(node.Network, "tcp")
+		pairs = append(pairs,
+			yamlPair("uuid", yamlString(node.UUID)),
+			yamlPair("network", yamlString(network)),
+		)
+		tlsEnabled := (node.TLS != nil && *node.TLS) || node.RealityOpts != nil
+		if node.TLS != nil || node.RealityOpts != nil {
+			pairs = append(pairs, yamlPair("tls", yamlBool(tlsEnabled)))
+		}
+		if node.Flow != "" {
+			pairs = append(pairs, yamlPair("flow", yamlString(node.Flow)))
+		}
+		if node.ServerName != "" {
+			pairs = append(pairs, yamlPair("servername", yamlString(node.ServerName)))
+		}
+		if node.Fingerprint != "" {
+			pairs = append(pairs, yamlPair("client-fingerprint", yamlString(node.Fingerprint)))
+		}
+		if node.RealityOpts != nil {
+			pairs = append(pairs, yamlPair("reality-opts", realityOptionsToYAML(node.RealityOpts, true)))
+		}
+		if node.WSOpts != nil {
+			pairs = append(pairs, yamlPair("ws-opts", websocketOptionsToYAML(node.WSOpts)))
+		}
+		if node.GRPCOpts != nil {
+			pairs = append(pairs, yamlPair("grpc-opts", grpcOptionsToClashYAML(node.GRPCOpts)))
+		}
 	case "shadowsocks":
 		pairs = append(pairs,
 			yamlPair("cipher", yamlString(firstNonEmpty(node.Cipher, node.Method))),

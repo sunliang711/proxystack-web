@@ -698,6 +698,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/crypto/reality-keypair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 生成 X25519 Reality 密钥对与 ShortID */
+        post: operations["generateRealityKeyPair"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/deps": {
         parameters: {
             query?: never;
@@ -1056,6 +1073,146 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/remote-hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 远端主机列表 */
+        get: operations["listRemoteHosts"];
+        put?: never;
+        /** 创建远端主机 */
+        post: operations["createRemoteHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-hosts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看远端主机详情 */
+        get: operations["getRemoteHost"];
+        /** 更新远端主机配置 */
+        put: operations["updateRemoteHost"];
+        post?: never;
+        /** 删除远端主机 */
+        delete: operations["deleteRemoteHost"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-hosts/{id}/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 从探测结果导入存量 Xray 配置与独立客户端 */
+        post: operations["adoptRemoteHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-hosts/{id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 通过 SSH 部署或更新远端主机节点（后台任务） */
+        post: operations["applyRemoteHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-hosts/{id}/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 添加独立客户端并热同步到远端主机 */
+        post: operations["addRemoteHostClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-hosts/{id}/clients/{client_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 修改独立客户端并热同步到远端主机 */
+        put: operations["updateRemoteHostClient"];
+        post?: never;
+        /** 删除独立客户端并热移除 */
+        delete: operations["deleteRemoteHostClient"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-hosts/{id}/clients/{client_id}/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 导出独立客户端连接配置（记入审计日志） */
+        get: operations["getRemoteHostClientConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-hosts/{id}/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** SSH 探测远端主机环境与存量 Xray 实例 */
+        post: operations["inspectRemoteHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/remote-sources": {
         parameters: {
             query?: never;
@@ -1255,6 +1412,41 @@ export interface paths {
         put?: never;
         /** 启动、停止或重启 stack 的服务 */
         post: operations["unitAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ssh/host-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 探测目标 SSH 主机的公钥与指纹 */
+        post: operations["probeSSHHostKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ssh/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看全系统共用的面板 SSH 公钥 */
+        get: operations["getPanelSSHIdentity"];
+        put?: never;
+        /** 生成全系统共用的面板 SSH 密钥 */
+        post: operations["generatePanelSSHIdentity"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2555,6 +2747,13 @@ export interface components {
             conflict_with: string;
             in_use: boolean;
         };
+        ClientEntry: {
+            /** Format: int64 */
+            alter_id?: number;
+            email: string;
+            flow?: string;
+            uuid: string;
+        };
         CollectStatus: {
             error: string;
             /** Format: date-time */
@@ -2694,6 +2893,37 @@ export interface components {
             } | null;
             upstream: string;
             user: string;
+        };
+        DiscoveredInstance: {
+            active: boolean;
+            /** Format: int64 */
+            api_port: number;
+            clients: components["schemas"]["ClientEntry"][];
+            config_path: string;
+            domain?: string;
+            enabled: boolean;
+            flow?: string;
+            has_handler_service: boolean;
+            has_stats_service: boolean;
+            inbound_tag: string;
+            listen: string;
+            listen_mode?: string;
+            /** Format: int64 */
+            local_port?: number;
+            name: string;
+            policy_enabled: boolean;
+            /** Format: int64 */
+            port: number;
+            preserved_inbounds?: unknown[];
+            protocol: string;
+            reality_dest?: string;
+            reality_private_key?: string;
+            reality_public_key?: string;
+            reality_server_names?: string[];
+            reality_short_ids?: string[];
+            stats_enabled: boolean;
+            tls_mode?: string;
+            ws_path?: string;
         };
         DownloadProxySettings: {
             host: string;
@@ -2881,6 +3111,11 @@ export interface components {
             status: "ok" | "warn" | "fail";
             title: string;
         };
+        HostKeyProbeResult: {
+            host_key_algorithm: string;
+            host_key_fingerprint: string;
+            public_key: string;
+        };
         IconRef: {
             /** @enum {string} */
             kind: "domain" | "service";
@@ -2904,7 +3139,7 @@ export interface components {
             action: "create" | "overwrite" | "skip" | "rename" | "excluded";
             key: string;
             /** @enum {string} */
-            kind: "settings" | "user" | "stack" | "manual_node" | "remote_source" | "templates" | "safekeep";
+            kind: "settings" | "user" | "stack" | "remote_host" | "manual_node" | "remote_source" | "templates" | "safekeep";
             name: string;
             new_name?: string;
             port_changes: components["schemas"]["PortChange"][];
@@ -2928,6 +3163,7 @@ export interface components {
             auth_type: "" | "noauth" | "password";
             auth_username: string;
             display_template: string;
+            flow: string;
             grpc_service_name: string;
             /** Format: int64 */
             id?: number;
@@ -2935,14 +3171,22 @@ export interface components {
             method: string;
             name: string;
             /** @enum {string} */
-            network: "" | "raw" | "ws" | "grpc";
+            network: "" | "raw" | "tcp" | "ws" | "grpc";
             password: string;
             /** Format: int64 */
             port: number;
             /** @enum {string} */
-            protocol: "vmess" | "shadowsocks" | "socks5" | "http";
+            protocol: "vmess" | "vless" | "shadowsocks" | "socks5" | "http";
+            reality_dest: string;
+            reality_fingerprint: string;
+            reality_private_key: string;
+            reality_public_key: string;
+            reality_server_names: string[];
+            reality_short_ids: string[];
             region: string;
             remark: string;
+            /** @enum {string} */
+            security: "" | "reality";
             server: string;
             sub: boolean;
             tag: string;
@@ -2963,6 +3207,19 @@ export interface components {
             protocol: string;
             sub: boolean;
             users: components["schemas"]["UserRef"][];
+        };
+        InspectResult: {
+            arch: string;
+            instances: components["schemas"]["DiscoveredInstance"][];
+            legacy_traffic_timers: string[];
+            nginx_active: boolean;
+            nginx_installed: boolean;
+            os: string;
+            public_ipv4?: string;
+            stages: components["schemas"]["Stage"][];
+            sudo: boolean;
+            xray_installed: boolean;
+            xray_version?: string;
         };
         InstallInputBody: {
             /** @enum {string} */
@@ -3062,6 +3319,9 @@ export interface components {
             at: string;
             /** Format: int64 */
             down: number;
+            remote_hosts?: {
+                [key: string]: components["schemas"]["Bytes"];
+            };
             stacks: {
                 [key: string]: components["schemas"]["Bytes"];
             };
@@ -3119,6 +3379,7 @@ export interface components {
             config: {
                 [key: string]: unknown;
             } | null;
+            flow: string;
             grpc_service_name: string;
             /** Format: int64 */
             id?: number;
@@ -3126,16 +3387,21 @@ export interface components {
             /** @enum {string} */
             mode: "standard" | "direct";
             /** @enum {string} */
-            network: "" | "raw" | "ws" | "grpc";
+            network: "" | "raw" | "tcp" | "ws" | "grpc";
             password: string;
             /** Format: int64 */
             port: number;
             /** @enum {string} */
-            protocol: "" | "vmess" | "shadowsocks" | "socks5" | "http";
+            protocol: "" | "vmess" | "vless" | "shadowsocks" | "socks5" | "http";
+            reality_fingerprint: string;
+            reality_public_key: string;
+            reality_servername: string;
+            reality_short_id: string;
             region: string;
             remark: string;
             server: string;
             tag: string;
+            tls: boolean;
             udp: boolean;
             user: string;
             uuid: string;
@@ -3248,6 +3514,28 @@ export interface components {
             total: components["schemas"]["Bytes"];
             users: components["schemas"]["Bytes"];
         };
+        OverviewRemoteClient: {
+            /** Format: int64 */
+            down: number;
+            email: string;
+            /** Format: int64 */
+            up: number;
+        };
+        OverviewRemoteHost: {
+            deleted: boolean;
+            /** Format: int64 */
+            host_id: number;
+            month: components["schemas"]["OverviewRemoteHostPeriod"];
+            name: string;
+            protocol: string;
+            today: components["schemas"]["OverviewRemoteHostPeriod"];
+        };
+        OverviewRemoteHostPeriod: {
+            by_client: components["schemas"]["OverviewRemoteClient"][];
+            clients: components["schemas"]["Bytes"];
+            total: components["schemas"]["Bytes"];
+            users: components["schemas"]["Bytes"];
+        };
         OverviewStack: {
             deleted: boolean;
             excluded: boolean;
@@ -3334,6 +3622,11 @@ export interface components {
             errors: string[];
             mihomo: string;
             xray: string;
+        };
+        ProbeHostKeyInputBody: {
+            ssh_host: string;
+            /** Format: int64 */
+            ssh_port: number;
         };
         ProbeResult: {
             /** Format: int64 */
@@ -3486,6 +3779,11 @@ export interface components {
             ssh_port: number;
             ssh_user: string;
         };
+        RealityKeyPairOutputBody: {
+            private_key: string;
+            public_key: string;
+            short_id: string;
+        };
         ReconcileOutputBody: {
             findings: string[];
         };
@@ -3510,6 +3808,131 @@ export interface components {
         };
         ReleasesOutputBody: {
             releases: components["schemas"]["Release"][];
+        };
+        RemoteHost: {
+            acme_email?: string;
+            /** Format: int64 */
+            api_port: number;
+            clients: components["schemas"]["RemoteHostClient"][];
+            direct_sub: boolean;
+            direct_suffix?: string;
+            display_template?: string;
+            domain?: string;
+            enabled: boolean;
+            flow?: string;
+            host_key_algorithm: string;
+            host_key_fingerprint: string;
+            /** Format: int64 */
+            id?: number;
+            inbound_tag?: string;
+            /** @enum {string} */
+            listen_mode?: "" | "dual" | "ipv4" | "ipv6";
+            /** Format: int64 */
+            local_port?: number;
+            /** @enum {string} */
+            log_level?: "" | "debug" | "info" | "warning" | "error" | "none";
+            name: string;
+            /** Format: int64 */
+            port: number;
+            preserved_inbounds?: ({
+                [key: string]: unknown;
+            } | null)[];
+            /** @enum {string} */
+            protocol: "vmess" | "vless";
+            reality_dest?: string;
+            reality_fingerprint?: string;
+            reality_private_key?: string;
+            reality_public_key?: string;
+            reality_server_names?: string[];
+            reality_short_ids?: string[];
+            region?: string;
+            remark?: string;
+            server: string;
+            ssh_host: string;
+            /** Format: int64 */
+            ssh_port: number;
+            ssh_user: string;
+            /** @enum {string} */
+            tls_mode?: "" | "nginx" | "xray";
+            users: components["schemas"]["UserRef"][];
+            ws_path?: string;
+        };
+        RemoteHostAdoptInputBody: {
+            instance: string;
+        };
+        RemoteHostClient: {
+            email: string;
+            enabled: boolean;
+            /** Format: int64 */
+            id?: number;
+            note?: string;
+            uuid: string;
+        };
+        RemoteHostClientConfig: {
+            clash_yaml: string;
+            email: string;
+            protocol: string;
+            shadowrocket: string;
+            share_uri: string;
+        };
+        RemoteHostView: {
+            acme_email?: string;
+            /** Format: int64 */
+            api_port: number;
+            applying: boolean;
+            authorized_keys_entry?: string;
+            clients: components["schemas"]["RemoteHostClient"][];
+            direct_sub: boolean;
+            direct_suffix?: string;
+            display_template?: string;
+            domain?: string;
+            enabled: boolean;
+            flow?: string;
+            host_key_algorithm: string;
+            host_key_fingerprint: string;
+            /** Format: int64 */
+            id?: number;
+            inbound_tag?: string;
+            /** Format: date-time */
+            last_apply_at: string;
+            last_apply_error: string;
+            last_inspect?: components["schemas"]["InspectResult"];
+            /** Format: date-time */
+            last_inspect_at: string;
+            last_inspect_error: string;
+            /** @enum {string} */
+            listen_mode?: "" | "dual" | "ipv4" | "ipv6";
+            /** Format: int64 */
+            local_port?: number;
+            /** @enum {string} */
+            log_level?: "" | "debug" | "info" | "warning" | "error" | "none";
+            name: string;
+            pending: boolean;
+            /** Format: int64 */
+            port: number;
+            preserved_inbounds?: ({
+                [key: string]: unknown;
+            } | null)[];
+            /** @enum {string} */
+            protocol: "vmess" | "vless";
+            reality_dest?: string;
+            reality_fingerprint?: string;
+            reality_private_key?: string;
+            reality_public_key?: string;
+            reality_server_names?: string[];
+            reality_short_ids?: string[];
+            region?: string;
+            remark?: string;
+            server: string;
+            service_name: string;
+            ssh_host: string;
+            /** Format: int64 */
+            ssh_port: number;
+            ssh_user: string;
+            /** @enum {string} */
+            tls_mode?: "" | "nginx" | "xray";
+            users: components["schemas"]["UserRef"][];
+            ws_path?: string;
         };
         RemoteSource: {
             enabled: boolean;
@@ -3806,6 +4229,8 @@ export interface components {
         };
         StackDailyUsage: {
             daily: components["schemas"]["DayUsage"][];
+            /** @enum {string} */
+            kind: "stack" | "remote_host";
             recent: components["schemas"]["Bytes"];
             stack: string;
             /** Format: int64 */
@@ -4060,6 +4485,8 @@ export interface components {
             gaps: components["schemas"]["TrafficGap"][];
             live: components["schemas"]["LivePoint"][];
             month: components["schemas"]["OverviewPeriod"];
+            remote_host_statuses: components["schemas"]["CollectStatus"][];
+            remote_hosts: components["schemas"]["OverviewRemoteHost"][];
             stacks: components["schemas"]["CollectStatus"][];
             timezone: string;
             today: components["schemas"]["OverviewPeriod"];
@@ -4154,7 +4581,7 @@ export interface components {
             /** Format: int64 */
             id: number;
             /** @enum {string} */
-            kind: "total" | "user" | "stack" | "profile" | "unknown" | "relay" | "shared";
+            kind: "total" | "user" | "client" | "stack" | "remote_host" | "profile" | "unknown" | "relay" | "shared";
             name: string;
             /** Format: int64 */
             peak?: number;
@@ -4196,11 +4623,15 @@ export interface components {
             name: string;
             /** @description 引用用户的档案；空表示 default */
             profile?: string;
+            /** @description remote-host 类型的独立客户端 email；与 User 二选一 */
+            remote_client?: string;
+            /** @description remote-host 类型的目标远端主机名 */
+            remote_host?: string;
             /** @description 引用类型的目标 stack */
             stack: string;
             /** @enum {string} */
-            type: "raw" | "xray-inbound" | "xray-socks5";
-            /** @description VMess/Shadowsocks 引用使用的入站用户 */
+            type: "raw" | "xray-inbound" | "xray-socks5" | "remote-host";
+            /** @description VMess/VLESS/Shadowsocks 引用使用的入站用户 */
             user?: string;
         };
         UpstreamSummary: {
@@ -5727,6 +6158,35 @@ export interface operations {
             };
         };
     };
+    generateRealityKeyPair: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RealityKeyPairOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     getDeps: {
         parameters: {
             query?: never;
@@ -6462,6 +6922,396 @@ export interface operations {
             };
         };
     };
+    listRemoteHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostView"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    createRemoteHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteHost"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getRemoteHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    updateRemoteHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteHost"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    deleteRemoteHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    adoptRemoteHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteHostAdoptInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    applyRemoteHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskIDOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    addRemoteHostClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteHostClient"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    updateRemoteHostClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                client_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteHostClient"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    deleteRemoteHostClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                client_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getRemoteHostClientConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                client_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostClientConfig"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    inspectRemoteHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     listRemoteSources: {
         parameters: {
             query?: never;
@@ -6863,6 +7713,97 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    probeSSHHostKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProbeHostKeyInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostKeyProbeResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getPanelSSHIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSHPublishIdentityView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    generatePanelSSHIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSHPublishIdentityView"];
+                };
             };
             /** @description Error */
             default: {
@@ -8505,7 +9446,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description 统计视角 */
-                view?: "user" | "stack";
+                view?: "user" | "stack" | "remote_host";
                 level?: "hour" | "day" | "month" | "year";
                 /** @description 开始时间（Unix 秒） */
                 from?: number;
@@ -8548,7 +9489,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description 统计视角 */
-                view?: "user" | "stack";
+                view?: "user" | "stack" | "remote_host";
                 level?: "hour" | "day" | "month" | "year";
                 /** @description 开始时间（Unix 秒） */
                 from?: number;

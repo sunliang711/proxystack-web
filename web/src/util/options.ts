@@ -24,6 +24,7 @@ export const ipRuleTypes = ['IP-CIDR', 'IP-CIDR6', 'IP-SUFFIX', 'IP-ASN', 'GEOIP
 
 export const protocolLabels: Record<string, string> = {
   vmess: 'VMess',
+  vless: 'VLESS (Reality)',
   shadowsocks: 'Shadowsocks',
   socks5: 'SOCKS5',
   http: 'HTTP',
@@ -43,7 +44,7 @@ export const templateFunctions = ['toUpper', 'toLower', 'trim', 'replace']
 export const templateVariableHelp: Record<string, string> = {
   '.stack': 'Stack 名称，例如 usa1',
   '.inbound': '入站名称，例如 vmess',
-  '.protocol': '入站协议，例如 vmess、shadowsocks、socks5、http',
+  '.protocol': '入站协议，例如 vmess、vless、shadowsocks、socks5、http',
   '.port': '入站监听端口，例如 443',
   '.user': '当前订阅用户的名称',
   '.profile': '当前引用的用户档案名，默认档案为 default',

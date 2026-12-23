@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"proxystack-web/internal/sshutil"
 )
 
 const (
@@ -84,11 +86,11 @@ func (SSHClient) InspectDeploy(ctx context.Context, identity Identity, target Ta
 	}
 	defer connection.Close()
 
-	status, inspectErr := inspectManagedDeploy(ctx, connection.client, target)
+	status, inspectErr := inspectManagedDeploy(ctx, connection.Client, target)
 	if inspectErr == nil && status.State == "installed" {
 		return status, nil
 	}
-	if external, ok := inspectExternalSub(ctx, connection.client, target, status); ok {
+	if external, ok := inspectExternalSub(ctx, connection.Client, target, status); ok {
 		return external, nil
 	}
 	if inspectErr != nil {
@@ -225,16 +227,16 @@ func (SSHClient) Deploy(ctx context.Context, identity Identity, target Target, r
 	defer func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, _ = runSSHCommand(cleanupCtx, connection.client, "rm -f "+temporary, nil)
+		_, _ = runSSHCommand(cleanupCtx, connection.Client, "rm -f "+temporary, nil)
 	}()
-	if err := uploadBinary(ctx, connection.client, temporary, request.Binary, logf); err != nil {
+	if err := uploadBinary(ctx, connection.Client, temporary, request.Binary, logf); err != nil {
 		return nil, errors.New("upload subscription deployment binary failed")
 	}
 	command := fmt.Sprintf("%s sub --dir %s deploy apply --json --sha256 %s --source %s --public-key %s --listen 127.0.0.1 --port %d",
 		temporary, remoteSubDir, request.SHA256, shellQuote(request.Source), shellQuote(request.PublicKey), request.Port)
 	logf.log("Running the remote installer: verify, install, start the service and wait for its health check")
 	started := time.Now()
-	output, err := runSSHCommand(ctx, connection.client, privilegedCommand(target, command), nil)
+	output, err := runSSHCommand(ctx, connection.Client, privilegedCommand(target, command), nil)
 	if err != nil {
 		return nil, fmt.Errorf("remote subscription deployment failed after %s: %w", roundDuration(time.Since(started)), err)
 	}
@@ -244,7 +246,7 @@ func (SSHClient) Deploy(ctx context.Context, identity Identity, target Target, r
 	}
 	logf.log("Remote installer finished in %s: %s %s", roundDuration(time.Since(started)), result.Action, result.Version)
 	started = time.Now()
-	if err := setPublishToken(ctx, connection.client, target, request.Source, request.Secret); err != nil {
+	if err := setPublishToken(ctx, connection.Client, target, request.Source, request.Secret); err != nil {
 		return nil, err
 	}
 	logf.log("Publish token configured in %s", roundDuration(time.Since(started)))
@@ -387,7 +389,7 @@ func (SSHClient) ConfigurePublishToken(ctx context.Context, identity Identity, t
 		return err
 	}
 	defer connection.Close()
-	return setPublishToken(ctx, connection.client, target, source, secret)
+	return setPublishToken(ctx, connection.Client, target, source, secret)
 }
 
 func setPublishToken(ctx context.Context, client *ssh.Client, target Target, source, secret string) error {
@@ -409,7 +411,7 @@ func (SSHClient) RollbackDeploy(ctx context.Context, identity Identity, target T
 	defer connection.Close()
 	binary := remoteSubDir + "/bin/proxystack-web"
 	command := binary + " sub --dir " + remoteSubDir + " deploy rollback --json"
-	output, err := runSSHCommand(ctx, connection.client, privilegedCommand(target, command), nil)
+	output, err := runSSHCommand(ctx, connection.Client, privilegedCommand(target, command), nil)
 	if err != nil {
 		return nil, errors.New("remote subscription rollback failed")
 	}
@@ -438,9 +440,9 @@ func (SSHClient) UninstallDeploy(ctx context.Context, identity Identity, target 
 		defer func() {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			_, _ = runSSHCommand(cleanupCtx, connection.client, "rm -f "+temporary, nil)
+			_, _ = runSSHCommand(cleanupCtx, connection.Client, "rm -f "+temporary, nil)
 		}()
-		if err := uploadBinary(ctx, connection.client, temporary, binary, logf); err != nil {
+		if err := uploadBinary(ctx, connection.Client, temporary, binary, logf); err != nil {
 			return nil, errors.New("upload subscription uninstall binary failed")
 		}
 		program = temporary
@@ -448,7 +450,7 @@ func (SSHClient) UninstallDeploy(ctx context.Context, identity Identity, target 
 	command := program + " sub --dir " + remoteSubDir + " deploy uninstall --purge --json"
 	logf.log("Running the remote uninstaller")
 	started := time.Now()
-	output, err := runSSHCommand(ctx, connection.client, privilegedCommand(target, command), nil)
+	output, err := runSSHCommand(ctx, connection.Client, privilegedCommand(target, command), nil)
 	if err != nil {
 		return nil, fmt.Errorf("remote subscription uninstall failed: %w", err)
 	}
@@ -463,65 +465,18 @@ func (SSHClient) UninstallDeploy(ctx context.Context, identity Identity, target 
 func runSSHCommand(ctx context.Context, client interface {
 	NewSession() (*ssh.Session, error)
 }, command string, stdin io.Reader) ([]byte, error) {
-	session, err := client.NewSession()
-	if err != nil {
-		return nil, err
-	}
-	defer session.Close()
-	if stdin != nil {
-		session.Stdin = stdin
-	}
-	type commandResult struct {
-		output []byte
-		err    error
-	}
-	done := make(chan commandResult, 1)
-	go func() {
-		output, runErr := session.CombinedOutput(command)
-		done <- commandResult{output: output, err: runErr}
-	}()
-	select {
-	case result := <-done:
-		if result.err != nil {
-			return nil, &sshCommandError{output: result.output, err: result.err}
-		}
-		return result.output, nil
-	case <-ctx.Done():
-		_ = session.Close()
-		return nil, ctx.Err()
-	}
+	return sshutil.RunCommand(ctx, client, command, stdin)
 }
-
-type sshCommandError struct {
-	output []byte
-	err    error
-}
-
-func (e *sshCommandError) Error() string {
-	if output := strings.TrimSpace(string(e.output)); output != "" {
-		return output
-	}
-	return e.err.Error()
-}
-
-func (e *sshCommandError) Unwrap() error { return e.err }
 
 func runSSHTest(ctx context.Context, client interface {
 	NewSession() (*ssh.Session, error)
 }, command string) (bool, error) {
-	_, err := runSSHCommand(ctx, client, command, nil)
-	if err == nil {
-		return true, nil
-	}
-	if isSSHTestMiss(err) {
-		return false, nil
-	}
-	return false, err
+	return sshutil.RunTest(ctx, client, command)
 }
 
 func isSSHTestMiss(err error) bool {
-	var commandErr *sshCommandError
-	if !errors.As(err, &commandErr) || strings.TrimSpace(string(commandErr.output)) != "" {
+	var commandErr *sshutil.CommandError
+	if !errors.As(err, &commandErr) || strings.TrimSpace(string(commandErr.Output)) != "" {
 		return false
 	}
 	var exitErr interface{ ExitStatus() int }
@@ -540,10 +495,7 @@ func normalizeRemoteArch(value string) (string, error) {
 }
 
 func privilegedCommand(target Target, command string) string {
-	if target.SSHUser == "root" {
-		return command
-	}
-	return "sudo -n " + command
+	return sshutil.PrivilegedCommand(target.SSHUser, command)
 }
 
 func remoteTemporaryPath() (string, error) {
@@ -555,5 +507,5 @@ func remoteTemporaryPath() (string, error) {
 }
 
 func shellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+	return sshutil.ShellQuote(value)
 }

@@ -1,0 +1,92 @@
+package remotehost
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"proxystack-web/internal/domain"
+)
+
+func TestRenderXrayJSONIncludesHandlerServiceAndInboundTag(t *testing.T) {
+	priv, pub, err := domain.GenerateRealityKeyPair()
+	require.NoError(t, err)
+
+	vlessBytes, err := RenderXrayJSON(NodeSpec{
+		Protocol:           ProtocolVless,
+		Server:             "1.2.3.4",
+		Port:               443,
+		APIPort:            18080,
+		RealityDest:        "www.microsoft.com:443",
+		RealityServerNames: []string{"www.microsoft.com"},
+		RealityPrivateKey:  priv,
+		RealityPublicKey:   pub,
+		RealityShortIDs:    []string{"3be1be2c"},
+		Clients: []ClientEntry{
+			{UUID: "11111111-1111-4111-8111-111111111111", Email: "alice.u1"},
+		},
+	})
+	require.NoError(t, err)
+	var vlessDoc map[string]any
+	require.NoError(t, json.Unmarshal(vlessBytes, &vlessDoc))
+	apiObj := vlessDoc["api"].(map[string]any)
+	require.Equal(t, []any{"HandlerService", "StatsService"}, apiObj["services"])
+	inbounds := vlessDoc["inbounds"].([]any)
+	ib0 := inbounds[0].(map[string]any)
+	require.Equal(t, "vless-reality", ib0["tag"])
+	require.Equal(t, "vless", ib0["protocol"])
+
+	vmessBytes, err := RenderXrayJSON(NodeSpec{
+		Protocol:          ProtocolVmess,
+		TLSMode:           TLSModeNginx,
+		Domain:            "bwgusa.rustez.cc",
+		WSPath:            "/vmess-websocket",
+		LocalPort:         10086,
+		APIPort:           18080,
+		Clients:           []ClientEntry{{UUID: "22222222-2222-4222-8222-222222222222", Email: "kefu"}},
+		PreservedInbounds: []json.RawMessage{json.RawMessage(`{"listen":"0.0.0.0","port":10080,"protocol":"socks","settings":{"auth":"noauth"}}`)},
+	})
+	require.NoError(t, err)
+	var vmessDoc map[string]any
+	require.NoError(t, json.Unmarshal(vmessBytes, &vmessDoc))
+	vmessInbounds := vmessDoc["inbounds"].([]any)
+	require.Len(t, vmessInbounds, 2)
+	vm0 := vmessInbounds[0].(map[string]any)
+	require.Equal(t, "vmess-websocket", vm0["tag"])
+	require.Equal(t, float64(10086), vm0["port"])
+	vm1 := vmessInbounds[1].(map[string]any)
+	require.Equal(t, "socks", vm1["protocol"])
+}
+
+func TestParseRemoteXrayConfigDiscoversYangShape(t *testing.T) {
+	raw := []byte(`{
+  "api": { "tag": "api", "listen": "127.0.0.1:18080", "services": ["StatsService"] },
+  "stats": {},
+  "policy": {},
+  "inbounds": [
+    { "listen": "0.0.0.0", "port": 10080, "protocol": "socks", "settings": { "auth": "noauth" } },
+    {
+      "listen": "127.0.0.1",
+      "port": 10086,
+      "protocol": "vmess",
+      "settings": { "clients": [{ "email": "default@example.com", "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "alterId": 0 }, { "email": "kefu", "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "alterId": 0 }] },
+      "streamSettings": { "network": "ws", "wsSettings": { "path": "/vmess-websocket", "headers": { "Host": "bwgusa.rustez.cc" } } }
+    }
+  ]
+}`)
+	inst, err := ParseRemoteXrayConfig("vmess-websocket", "/usr/local/etc/xray/vmess-websocket.json", raw, true, true, true)
+	require.NoError(t, err)
+	require.NotNil(t, inst)
+	require.Equal(t, ProtocolVmess, inst.Protocol)
+	require.Equal(t, TLSModeNginx, inst.TLSMode)
+	require.Equal(t, "bwgusa.rustez.cc", inst.Domain)
+	require.Equal(t, 10086, inst.LocalPort)
+	require.Equal(t, 443, inst.Port)
+	require.Equal(t, 18080, inst.APIPort)
+	require.False(t, inst.HasHandlerService)
+	require.True(t, inst.HasStatsService)
+	require.Equal(t, "", inst.InboundTag)
+	require.Len(t, inst.Clients, 2)
+	require.Len(t, inst.PreservedInbounds, 1)
+}

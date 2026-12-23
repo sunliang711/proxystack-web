@@ -307,6 +307,20 @@ func RandomUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
+// RandomShortID 生成 8 位十六进制 Reality ShortID。
+func RandomShortID() string {
+	return fmt.Sprintf("%x", randomBytes(4))
+}
+
+// RandomRealityKeyPair 生成 X25519 Reality 密钥对。
+func RandomRealityKeyPair() (privateKey, publicKey string) {
+	priv, pub, err := domain.GenerateRealityKeyPair()
+	if err != nil {
+		panic(err)
+	}
+	return priv, pub
+}
+
 // RandomShadowsocksKey 按 method 生成密钥：2022 系列为对应长度的 base64 PSK，其他为随机密码。
 func RandomShadowsocksKey(method string) string {
 	switch method {

@@ -101,6 +101,7 @@ function unattributed(period: Schemas['OverviewPeriod']) {
 const ranked = computed(() => (rankingPeriod.value === 'today' ? overview.value?.top_today : overview.value?.top_month) ?? [])
 const peak = computed(() => Math.max(1, ...ranked.value.map(totalOf)))
 const collectErrors = computed(() => (overview.value?.stacks ?? []).filter((stack) => stack.error))
+const collectRemoteErrors = computed(() => (overview.value?.remote_host_statuses ?? []).filter((host) => host.error))
 const autoStacks = computed(() => (overview.value?.by_stack ?? []).filter((stack) => stack.excluded).map((stack) => stack.stack))
 /** 最近一次采集中速率最高的用户，用于回答「现在是谁在占带宽」。 */
 const ACTIVE_LIMIT = 5
@@ -129,6 +130,7 @@ const changeType = (trend: string) => (trend === 'up' || trend === 'new' ? 'warn
       有 {{ overview.failed_notifications }} 封通知发送失败，请查看<RouterLink :to="{ name: 'records', query: { tab: 'notifications' } }">通知记录</RouterLink>。
     </NAlert>
     <NAlert v-for="stack in collectErrors" :key="stack.stack_id" type="warning" :bordered="false">Stack <EntityLink kind="stack" :id="stack.stack_id" :name="stack.stack" /> 采集失败：{{ stack.error }}</NAlert>
+    <NAlert v-for="host in collectRemoteErrors" :key="host.stack_id" type="warning" :bordered="false">远端主机 <RouterLink :to="{ name: 'remote-hosts' }">{{ host.stack }}</RouterLink> 采集失败：{{ host.error }}</NAlert>
     <GapNotice :gaps="overview.gaps" scope="最近 24 小时内" />
 
     <NGrid cols="2 m:4" responsive="screen" :x-gap="20" :y-gap="20">
@@ -260,7 +262,36 @@ const changeType = (trend: string) => (trend === 'up' || trend === 'new' ? 'warn
       </NTable></div>
     </NCard>
 
-    <NCard v-if="overview.stacks.length" title="采集状态" size="small">
+    <NCard v-if="overview.remote_hosts?.length" title="各远端主机用量" size="small">
+      <template #header-extra>
+        <RouterLink :to="{ name: 'traffic', query: { tab: 'remote_host' } }">在流量明细中查看</RouterLink>
+      </template>
+      <div class="table-scroll"><NTable :bordered="false" size="small" :single-line="false">
+        <thead><tr><th>远端主机</th><th>今日合计</th><th>本月合计</th><th>本月独立客户端</th></tr></thead>
+        <tbody>
+          <tr v-for="host in overview.remote_hosts" :key="host.host_id">
+            <td>
+              <NSpace :size="6" align="center">
+                <NText v-if="host.deleted">{{ host.name }} <NTag size="small" :bordered="false">已删除</NTag></NText>
+                <RouterLink v-else :to="{ name: 'remote-hosts' }" class="collection-link">{{ host.name }}</RouterLink>
+                <NTag v-if="host.protocol" size="small" :bordered="false" :type="host.protocol === 'vless' ? 'success' : 'info'">{{ host.protocol.toUpperCase() }}</NTag>
+              </NSpace>
+            </td>
+            <td><div>{{ formatBytes(totalOf(host.today.total)) }}</div><NText depth="3">↑ {{ formatBytes(host.today.total.up) }} · ↓ {{ formatBytes(host.today.total.down) }}</NText></td>
+            <td><div>{{ formatBytes(totalOf(host.month.total)) }}</div><NText depth="3">托管用户 {{ formatBytes(totalOf(host.month.users)) }}</NText></td>
+            <td>
+              <template v-if="totalOf(host.month.clients) > 0">
+                <div>{{ formatBytes(totalOf(host.month.clients)) }}</div>
+                <NText v-if="host.month.by_client.length" depth="3">{{ host.month.by_client.map((c) => `${c.email}: ${formatBytes(totalOf(c))}`).join(' · ') }}</NText>
+              </template>
+              <NText v-else depth="3">—</NText>
+            </td>
+          </tr>
+        </tbody>
+      </NTable></div>
+    </NCard>
+
+    <NCard v-if="overview.stacks.length || overview.remote_host_statuses?.length" title="采集状态" size="small">
       <template #header-extra>
         <NButton size="small" secondary :loading="loading" @click="load">
           <template #icon><NIcon><RefreshOutline /></NIcon></template>
@@ -268,9 +299,14 @@ const changeType = (trend: string) => (trend === 'up' || trend === 'new' ? 'warn
         </NButton>
       </template>
       <NSpace>
-        <RouterLink v-for="stack in overview.stacks" :key="stack.stack_id" :to="{ name: 'stack', params: { id: stack.stack_id } }" class="collection-link" :aria-label="`查看 ${stack.stack} 的详情，采集${stack.error ? '异常' : '正常'}`">
+        <RouterLink v-for="stack in overview.stacks" :key="`stack-${stack.stack_id}`" :to="{ name: 'stack', params: { id: stack.stack_id } }" class="collection-link" :aria-label="`查看 ${stack.stack} 的详情，采集${stack.error ? '异常' : '正常'}`">
           <NTag :type="stack.error ? 'warning' : 'success'" size="small" class="collection-tag">
             {{ stack.stack }}：{{ stack.error ? '异常' : '正常' }} <span aria-hidden="true">↗</span>
+          </NTag>
+        </RouterLink>
+        <RouterLink v-for="host in overview.remote_host_statuses ?? []" :key="`rh-${host.stack_id}`" :to="{ name: 'remote-hosts' }" class="collection-link" :aria-label="`查看远端主机 ${host.stack}，采集${host.error ? '异常' : '正常'}`">
+          <NTag :type="host.error ? 'warning' : 'success'" size="small" class="collection-tag">
+            远端 {{ host.stack }}：{{ host.error ? '异常' : '正常' }} <span aria-hidden="true">↗</span>
           </NTag>
         </RouterLink>
       </NSpace>

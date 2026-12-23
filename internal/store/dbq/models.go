@@ -104,29 +104,37 @@ type HealthAlert struct {
 }
 
 type Inbound struct {
-	ID              int64  `json:"id"`
-	StackID         int64  `json:"stack_id"`
-	Position        int64  `json:"position"`
-	Name            string `json:"name"`
-	Protocol        string `json:"protocol"`
-	Listen          string `json:"listen"`
-	Port            int64  `json:"port"`
-	Sub             int64  `json:"sub"`
-	Udp             int64  `json:"udp"`
-	Network         string `json:"network"`
-	WsPath          string `json:"ws_path"`
-	WsHeaders       string `json:"ws_headers"`
-	GrpcServiceName string `json:"grpc_service_name"`
-	Method          string `json:"method"`
-	Password        string `json:"password"`
-	AuthType        string `json:"auth_type"`
-	AuthUsername    string `json:"auth_username"`
-	AuthPassword    string `json:"auth_password"`
-	Server          string `json:"server"`
-	Remark          string `json:"remark"`
-	DisplayTemplate string `json:"display_template"`
-	Region          string `json:"region"`
-	Tag             string `json:"tag"`
+	ID                 int64  `json:"id"`
+	StackID            int64  `json:"stack_id"`
+	Position           int64  `json:"position"`
+	Name               string `json:"name"`
+	Protocol           string `json:"protocol"`
+	Listen             string `json:"listen"`
+	Port               int64  `json:"port"`
+	Sub                int64  `json:"sub"`
+	Udp                int64  `json:"udp"`
+	Network            string `json:"network"`
+	WsPath             string `json:"ws_path"`
+	WsHeaders          string `json:"ws_headers"`
+	GrpcServiceName    string `json:"grpc_service_name"`
+	Method             string `json:"method"`
+	Password           string `json:"password"`
+	AuthType           string `json:"auth_type"`
+	AuthUsername       string `json:"auth_username"`
+	AuthPassword       string `json:"auth_password"`
+	Server             string `json:"server"`
+	Remark             string `json:"remark"`
+	DisplayTemplate    string `json:"display_template"`
+	Region             string `json:"region"`
+	Tag                string `json:"tag"`
+	Flow               string `json:"flow"`
+	Security           string `json:"security"`
+	RealityDest        string `json:"reality_dest"`
+	RealityServerNames string `json:"reality_server_names"`
+	RealityPrivateKey  string `json:"reality_private_key"`
+	RealityPublicKey   string `json:"reality_public_key"`
+	RealityShortIds    string `json:"reality_short_ids"`
+	RealityFingerprint string `json:"reality_fingerprint"`
 }
 
 type InboundUserRef struct {
@@ -214,16 +222,18 @@ type MihomoProviderState struct {
 }
 
 type MihomoUpstream struct {
-	ID           int64         `json:"id"`
-	StackID      int64         `json:"stack_id"`
-	Position     int64         `json:"position"`
-	Name         string        `json:"name"`
-	Type         string        `json:"type"`
-	RefInboundID sql.NullInt64 `json:"ref_inbound_id"`
-	RawConfig    string        `json:"raw_config"`
-	Enabled      int64         `json:"enabled"`
-	RefUserID    sql.NullInt64 `json:"ref_user_id"`
-	RefProfileID sql.NullInt64 `json:"ref_profile_id"`
+	ID                   int64         `json:"id"`
+	StackID              int64         `json:"stack_id"`
+	Position             int64         `json:"position"`
+	Name                 string        `json:"name"`
+	Type                 string        `json:"type"`
+	RefInboundID         sql.NullInt64 `json:"ref_inbound_id"`
+	RawConfig            string        `json:"raw_config"`
+	Enabled              int64         `json:"enabled"`
+	RefUserID            sql.NullInt64 `json:"ref_user_id"`
+	RefProfileID         sql.NullInt64 `json:"ref_profile_id"`
+	RefRemoteHostID      sql.NullInt64 `json:"ref_remote_host_id"`
+	RefRemoteClientEmail string        `json:"ref_remote_client_email"`
 }
 
 type Notification struct {
@@ -242,6 +252,70 @@ type Notification struct {
 	StackID       int64  `json:"stack_id"`
 	StackName     string `json:"stack_name"`
 	Incident      int64  `json:"incident"`
+}
+
+type RemoteHost struct {
+	ID                 int64  `json:"id"`
+	Position           int64  `json:"position"`
+	Name               string `json:"name"`
+	Enabled            int64  `json:"enabled"`
+	SshHost            string `json:"ssh_host"`
+	SshPort            int64  `json:"ssh_port"`
+	SshUser            string `json:"ssh_user"`
+	HostKeyAlgorithm   string `json:"host_key_algorithm"`
+	HostKeyFingerprint string `json:"host_key_fingerprint"`
+	Protocol           string `json:"protocol"`
+	InboundTag         string `json:"inbound_tag"`
+	Server             string `json:"server"`
+	Port               int64  `json:"port"`
+	ApiPort            int64  `json:"api_port"`
+	LogLevel           string `json:"log_level"`
+	TlsMode            string `json:"tls_mode"`
+	Domain             string `json:"domain"`
+	AcmeEmail          string `json:"acme_email"`
+	WsPath             string `json:"ws_path"`
+	LocalPort          int64  `json:"local_port"`
+	ListenMode         string `json:"listen_mode"`
+	Flow               string `json:"flow"`
+	RealityDest        string `json:"reality_dest"`
+	RealityServerNames string `json:"reality_server_names"`
+	RealityPrivateKey  string `json:"reality_private_key"`
+	RealityPublicKey   string `json:"reality_public_key"`
+	RealityShortIds    string `json:"reality_short_ids"`
+	RealityFingerprint string `json:"reality_fingerprint"`
+	DirectSub          int64  `json:"direct_sub"`
+	DirectSuffix       string `json:"direct_suffix"`
+	Region             string `json:"region"`
+	DisplayTemplate    string `json:"display_template"`
+	Remark             string `json:"remark"`
+	PreservedInbounds  string `json:"preserved_inbounds"`
+	LastInspectAt      int64  `json:"last_inspect_at"`
+	LastInspectError   string `json:"last_inspect_error"`
+	LastInspectJson    string `json:"last_inspect_json"`
+	LastApplyAt        int64  `json:"last_apply_at"`
+	LastApplyError     string `json:"last_apply_error"`
+	AppliedHash        string `json:"applied_hash"`
+}
+
+type RemoteHostClient struct {
+	ID       int64  `json:"id"`
+	HostID   int64  `json:"host_id"`
+	Position int64  `json:"position"`
+	Email    string `json:"email"`
+	Uuid     string `json:"uuid"`
+	Enabled  int64  `json:"enabled"`
+	Note     string `json:"note"`
+}
+
+type RemoteHostUser struct {
+	ID              int64         `json:"id"`
+	HostID          int64         `json:"host_id"`
+	Position        int64         `json:"position"`
+	UserID          int64         `json:"user_id"`
+	ProfileID       sql.NullInt64 `json:"profile_id"`
+	Remark          string        `json:"remark"`
+	DisplayTemplate string        `json:"display_template"`
+	Tag             string        `json:"tag"`
 }
 
 type RemoteSource struct {
