@@ -1,6 +1,7 @@
 package configdoc
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -53,6 +54,9 @@ func (n ManualNode) SubNode(position int) (sub.Node, error) {
 		node.Network = n.Network
 		if node.Network == "" || node.Network == "raw" {
 			node.Network = "tcp"
+		}
+		if node.Network != "tcp" {
+			return sub.Node{}, fmt.Errorf("vless reality node only supports tcp network, got %q", n.Network)
 		}
 		node.Flow = n.Flow
 		if node.Flow == "" && n.RealityPublicKey != "" {
@@ -172,6 +176,23 @@ func validateSubscription(issues *Issues, doc *Document) {
 			}
 			checkPort(issues, path+".port", node.Port)
 			checkEnum(issues, path+".protocol", node.Protocol, "vmess", "vless", "shadowsocks", "socks5", "http")
+			if node.Protocol == "vless" {
+				checkUUID(issues, path+".uuid", node.UUID, true)
+				if node.Network != "" && node.Network != "raw" && node.Network != "tcp" {
+					issues.add(path+".network", "vless reality manual node only supports tcp network")
+				}
+				if node.Flow != "" && node.Flow != "xtls-rprx-vision" {
+					issues.add(path+".flow", "must be xtls-rprx-vision")
+				}
+				if strings.TrimSpace(node.RealityPublicKey) == "" {
+					issues.add(path+".reality_public_key", "is required")
+				} else if rawKey, err := base64.RawURLEncoding.DecodeString(node.RealityPublicKey); err != nil || len(rawKey) != 32 {
+					issues.add(path+".reality_public_key", "must be a valid 32-byte raw base64url X25519 key")
+				}
+				if node.RealityShortID != "" && !validRealityShortID(node.RealityShortID) {
+					issues.add(path+".reality_short_id", "must be an even-length hex string up to 16 chars")
+				}
+			}
 		}
 		if node.Region != "" && !regionPattern.MatchString(node.Region) {
 			issues.add(path+".region", "must be a two-letter country code")

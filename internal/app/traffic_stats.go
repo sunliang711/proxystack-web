@@ -931,6 +931,24 @@ func (s *Service) remoteHostStats(ctx context.Context, settings configdoc.Settin
 			previous[-key.StackID] = value
 		}
 	}
+	var peaks, totalPeak map[int64]int64
+	if out.PeakAvailable {
+		from, to := out.From.Unix(), out.To.Unix()
+		targetIDs := negStacks
+		if len(targetIDs) == 0 {
+			for id := range hosts {
+				targetIDs = append(targetIDs, -id)
+			}
+		}
+		if len(targetIDs) > 0 {
+			if peaks, err = s.Store.MinutePeaks(ctx, scope, store.PeakByStack, from, to, targetIDs, query.Users); err != nil {
+				return err
+			}
+			if totalPeak, err = s.Store.MinutePeaks(ctx, scope, store.PeakTotal, from, to, targetIDs, query.Users); err != nil {
+				return err
+			}
+		}
+	}
 	total := newStatsSeries(n)
 	for hostID, agg := range hosts {
 		name, deleted := dir.remoteHost(hostID)
@@ -946,6 +964,10 @@ func (s *Service) remoteHostStats(ctx context.Context, settings configdoc.Settin
 		if previous != nil {
 			val := previous[hostID]
 			row.Previous = &val
+		}
+		if peaks != nil {
+			value := peakRate(peaks[-hostID])
+			row.Peak = &value
 		}
 		attributed := newStatsSeries(n)
 		for userID, series := range agg.users {
@@ -986,7 +1008,7 @@ func (s *Service) remoteHostStats(ctx context.Context, settings configdoc.Settin
 		out.Rows = append(out.Rows, row)
 	}
 	sortStatsRows(out.Rows)
-	out.Total = statsTotal(total, out.Rows, nil)
+	out.Total = statsTotal(total, out.Rows, totalPeak)
 	return nil
 }
 

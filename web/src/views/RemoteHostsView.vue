@@ -88,13 +88,13 @@ function blankHost(): RemoteHost {
     inbound_tag: '',
     server: '',
     port: 443,
-    api_port: 10085,
+    api_port: 18080,
     log_level: 'warning',
     tls_mode: 'nginx',
     domain: '',
     acme_email: '',
-    ws_path: '/ws',
-    local_port: 10000,
+    ws_path: '/vmess-websocket',
+    local_port: 10086,
     listen_mode: 'dual',
     flow: 'xtls-rprx-vision',
     reality_dest: 'www.microsoft.com:443',
@@ -143,8 +143,8 @@ function openEdit(view: RemoteHostView) {
     tls_mode: view.tls_mode ?? 'nginx',
     domain: view.domain ?? '',
     acme_email: view.acme_email ?? '',
-    ws_path: view.ws_path ?? '/ws',
-    local_port: view.local_port ?? 10000,
+    ws_path: view.ws_path ?? '/vmess-websocket',
+    local_port: view.local_port ?? 10086,
     listen_mode: view.listen_mode ?? 'dual',
     flow: view.flow ?? 'xtls-rprx-vision',
     reality_dest: view.reality_dest ?? 'www.microsoft.com:443',
@@ -183,8 +183,8 @@ watch(
     if (!draft) return
     if (protocol === 'vmess') {
       if (!draft.tls_mode) draft.tls_mode = 'nginx'
-      if (!draft.ws_path) draft.ws_path = '/ws'
-      if (!draft.local_port) draft.local_port = 10000
+      if (!draft.ws_path) draft.ws_path = '/vmess-websocket'
+      if (!draft.local_port) draft.local_port = 10086
     } else if (protocol === 'vless') {
       if (!draft.listen_mode) draft.listen_mode = 'dual'
       if (!draft.flow) draft.flow = 'xtls-rprx-vision'
@@ -374,8 +374,10 @@ async function applyHost(host: RemoteHostView) {
 
 function authorizedKeysSetupCommand(host: { ssh_user: string }, entry?: string) {
   if (!entry) return ''
+  if (!/^[A-Za-z_][A-Za-z0-9_-]{0,31}$/.test(host.ssh_user)) return '# 请先填写合法的 SSH 用户名'
   const dir = host.ssh_user === 'root' ? '/root/.ssh' : `/home/${host.ssh_user}/.ssh`
-  return `mkdir -p ${dir} && chmod 700 ${dir} && grep -qxF '${entry}' ${dir}/authorized_keys 2>/dev/null || echo '${entry}' >> ${dir}/authorized_keys && chmod 600 ${dir}/authorized_keys`
+  const qEntry = `'${entry.replace(/'/g, `'\\''`)}'`
+  return `mkdir -p ${dir} && chmod 700 ${dir} && { grep -qxF ${qEntry} ${dir}/authorized_keys 2>/dev/null || echo ${qEntry} >> ${dir}/authorized_keys; } && chmod 600 ${dir}/authorized_keys`
 }
 
 const f = (path: string, hint?: string) => fieldState(errors.value, path, hint)
@@ -621,7 +623,7 @@ const columns: DataTableColumns<RemoteHostView> = [
               <NFormItem label="Xray API 端口" v-bind="f('api_port', '通过 SSH 隧道查询 HandlerService / StatsService 的本机端口')">
                 <NInputNumber v-model:value="editing.draft.api_port" :min="1" :max="65535" :show-button="false" />
               </NFormItem>
-              <NFormItem label="Inbound Tag" v-bind="f('inbound_tag', '留空自动使用 proxy-vmess 或 proxy-vless')">
+              <NFormItem label="Inbound Tag" v-bind="f('inbound_tag', '留空自动使用 vmess-websocket 或 vless-reality')">
                 <NInput v-model:value="editing.draft.inbound_tag" />
               </NFormItem>
               <NFormItem label="日志级别" v-bind="f('log_level')">
@@ -716,12 +718,22 @@ const columns: DataTableColumns<RemoteHostView> = [
         </NDescriptionsItem>
         <NDescriptionsItem label="公网 IPv4">{{ inspectModal.result.public_ipv4 || '—' }}</NDescriptionsItem>
         <NDescriptionsItem label="旧流量定时器">
-          <NTag v-if="inspectModal.result.legacy_traffic_timers.length" size="small" type="warning">
-            发现 {{ inspectModal.result.legacy_traffic_timers.join(', ') }}（应用时自动关闭）
-          </NTag>
-          <span v-else>无冲突</span>
-        </NDescriptionsItem>
-      </NDescriptions>
+        <NTag v-if="inspectModal.result.legacy_traffic_timers.length" size="small" type="warning">
+          发现 {{ inspectModal.result.legacy_traffic_timers.join(', ') }}（应用时自动关闭）
+        </NTag>
+        <span v-else>无冲突</span>
+      </NDescriptionsItem>
+    </NDescriptions>
+
+      <NCard v-if="inspectModal.result.stages?.length" size="small" title="探测阶段">
+        <NSpace vertical :size="6">
+          <NSpace v-for="stage in inspectModal.result.stages" :key="stage.name" align="center" :size="8">
+            <NTag size="small" :type="stage.status === 'succeeded' ? 'success' : stage.status === 'failed' ? 'error' : 'default'">{{ stage.name }}</NTag>
+            <NText>{{ stage.message }}</NText>
+            <NText depth="3" style="font-size: 12px">{{ stage.duration_ms }}ms</NText>
+          </NSpace>
+        </NSpace>
+      </NCard>
 
       <NCard size="small" title="发现的 Xray 实例">
         <NSpace v-if="inspectModal.result.instances.length" vertical :size="12">

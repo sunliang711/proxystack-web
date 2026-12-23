@@ -265,10 +265,7 @@ func PlanImport(current, incoming *Document, opts ImportOptions) (*ImportPlan, e
 		plan.Entries = append(plan.Entries, entry)
 	}
 	for _, host := range incoming.RemoteHosts {
-		host.ID = 0
-		for cIdx := range host.Clients {
-			host.Clients[cIdx].ID = 0
-		}
+		clearRemoteHostIDs(&host)
 		key := "remote_host:" + host.Name
 		entry := ImportEntry{Key: key, Kind: "remote_host", Name: host.Name, PortChanges: []PortChange{}}
 		existing := result.RemoteHostByName(host.Name)
@@ -452,6 +449,13 @@ func clearStackIDs(stack *Stack) {
 	}
 	for index := range stack.Mihomo.Groups {
 		stack.Mihomo.Groups[index].ID = 0
+	}
+}
+
+func clearRemoteHostIDs(host *RemoteHost) {
+	host.ID = 0
+	for index := range host.Clients {
+		host.Clients[index].ID = 0
 	}
 }
 

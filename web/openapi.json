@@ -1633,6 +1633,7 @@
               "settings",
               "user",
               "stack",
+              "remote_host",
               "manual_node",
               "remote_source",
               "templates",
@@ -7934,6 +7935,12 @@
           "protocol": {
             "type": "string"
           },
+          "remote_client": {
+            "type": "string"
+          },
+          "remote_host": {
+            "type": "string"
+          },
           "server": {
             "type": "string"
           },
@@ -7944,8 +7951,12 @@
             "enum": [
               "raw",
               "xray-inbound",
-              "xray-socks5"
+              "xray-socks5",
+              "remote-host"
             ],
+            "type": "string"
+          },
+          "user": {
             "type": "string"
           }
         },

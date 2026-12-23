@@ -736,7 +736,7 @@ func (s *Service) collectRemoteHostTraffic(ctx context.Context, now time.Time, k
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			qCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			qCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 			defer cancel()
 			stats, qErr := s.RemoteHost.QueryStats(qCtx, identity, remoteEndpoint(t.host), t.host.APIPort)
 			results[idx] = queryRes{target: t, stats: stats, err: qErr}

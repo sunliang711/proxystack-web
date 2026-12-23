@@ -7,6 +7,13 @@ import (
 	"strconv"
 )
 
+var nginxSafeWSPath = regexp.MustCompile(`^/[A-Za-z0-9._~:@!()*+,=%/-]+$`)
+
+// ValidNginxWSPath 检查 WS 路径是否安全（不含空白、分号、花括号、$ 等可能注入 Nginx 指令的字符）。
+func ValidNginxWSPath(path string) bool {
+	return nginxSafeWSPath.MatchString(path)
+}
+
 type xrayConfigDoc struct {
 	Log       xrayLog       `json:"log"`
 	Routing   xrayRouting   `json:"routing"`
@@ -230,7 +237,7 @@ func buildPrimaryInbound(spec NodeSpec, clients []ClientEntry) (map[string]any, 
 				"email": c.Email,
 			})
 		}
-		listen := "0.0.0.0"
+		listen := "::"
 		stream := map[string]any{
 			"network":  "tcp",
 			"security": "reality",
@@ -252,9 +259,9 @@ func buildPrimaryInbound(spec NodeSpec, clients []ClientEntry) (map[string]any, 
 			listen = "::"
 			stream["sockopt"] = map[string]any{"v6only": true}
 		case ListenModeIPv4:
-			if spec.Server != "" {
-				listen = spec.Server
-			}
+			listen = "0.0.0.0"
+		case ListenModeDual, "":
+			listen = "::"
 		}
 		port := spec.Port
 		if port <= 0 {
@@ -282,9 +289,15 @@ func buildPrimaryInbound(spec NodeSpec, clients []ClientEntry) (map[string]any, 
 }
 
 // RenderNginxSiteConf 生成 vmess-websocket 的 Nginx 反代配置（与 vmessWebsocket.sh 保持一致）。
-func RenderNginxSiteConf(domain, wsPath string, localPort int) string {
+func RenderNginxSiteConf(domain, wsPath string, port, localPort int) (string, error) {
 	if wsPath == "" {
 		wsPath = DefaultWSPath
+	}
+	if !ValidNginxWSPath(wsPath) {
+		return "", fmt.Errorf("invalid nginx ws_path: %q", wsPath)
+	}
+	if port <= 0 {
+		port = 443
 	}
 	if localPort <= 0 {
 		localPort = DefaultVmessLocal
@@ -305,7 +318,7 @@ func RenderNginxSiteConf(domain, wsPath string, localPort int) string {
 }
 
 server {
-    listen 443 ssl http2;
+    listen %d ssl http2;
     server_name %s;
 
     ssl_certificate     %s/%s.pem;
@@ -339,7 +352,7 @@ server {
         return 200 '<!DOCTYPE html><html><head><title>Welcome</title></head><body><h1>It works!</h1></body></html>';
     }
 }
-`, domain, domain, CertDir, domain, CertDir, domain, wsPath, localPort)
+`, domain, port, domain, CertDir, domain, CertDir, domain, wsPath, localPort), nil
 }
 
 var listenPortPattern = regexp.MustCompile(`^[^:]*:(\d+)$`)
@@ -450,9 +463,9 @@ func ParseRemoteXrayConfig(name, configPath string, data []byte, active, enabled
 				}
 			}
 			if ib.Protocol == ProtocolVless && ib.StreamSettings != nil {
-				if ib.StreamSettings.Sockopt != nil && ib.StreamSettings.Sockopt.V6Only || ib.Listen == "::" {
+				if ib.StreamSettings.Sockopt != nil && ib.StreamSettings.Sockopt.V6Only {
 					inst.ListenMode = ListenModeIPv6
-				} else if ib.Listen != "" && ib.Listen != "0.0.0.0" {
+				} else if ib.Listen == "0.0.0.0" {
 					inst.ListenMode = ListenModeIPv4
 				} else {
 					inst.ListenMode = ListenModeDual

@@ -2883,7 +2883,7 @@ export interface components {
             change: "added" | "removed" | "modified";
             fields: components["schemas"]["FieldChange"][];
             /** @enum {string} */
-            kind: "settings" | "user" | "stack" | "manual_node" | "remote_source" | "templates" | "safekeep";
+            kind: "settings" | "user" | "stack" | "remote_host" | "manual_node" | "remote_source" | "templates" | "safekeep";
             name: string;
         };
         DirectOverride: {
@@ -4639,10 +4639,13 @@ export interface components {
             inbound: string;
             name: string;
             protocol: string;
+            remote_client?: string;
+            remote_host?: string;
             server: string;
             stack: string;
             /** @enum {string} */
-            type: "raw" | "xray-inbound" | "xray-socks5";
+            type: "raw" | "xray-inbound" | "xray-socks5" | "remote-host";
+            user?: string;
         };
         User: {
             /** @description 用户域名黑名单，与全局名单叠加；写法同全局名单 */

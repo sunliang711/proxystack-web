@@ -40,18 +40,6 @@ func RenameUser(doc *Document, oldName, newName string) {
 			upstream.User = newName
 		}
 	})
-	for index := range doc.RemoteHosts {
-		for refIndex := range doc.RemoteHosts[index].Users {
-			if doc.RemoteHosts[index].Users[refIndex].User == oldName {
-				doc.RemoteHosts[index].Users[refIndex].User = newName
-			}
-		}
-	}
-	forEachUpstream(doc, func(upstream *Upstream) {
-		if upstream.IsRemoteHostReference() && upstream.User == oldName {
-			upstream.User = newName
-		}
-	})
 	for index := range doc.Stacks {
 		for position, user := range doc.Stacks[index].DirectUsers {
 			if user == oldName {

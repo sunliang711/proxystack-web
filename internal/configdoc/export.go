@@ -45,6 +45,7 @@ func Subset(doc *Document, scope ExportScope, exportedAt time.Time) (*Document, 
 		out.Settings = source.Settings
 		out.Users = source.Users
 		out.Stacks = source.Stacks
+		out.RemoteHosts = source.RemoteHosts
 		out.ManualNodes = source.ManualNodes
 		out.RemoteSources = source.RemoteSources
 		out.Templates = source.Templates
@@ -113,6 +114,9 @@ func Subset(doc *Document, scope ExportScope, exportedAt time.Time) (*Document, 
 	}
 	for index := range out.Stacks {
 		clearStackIDs(&out.Stacks[index])
+	}
+	for index := range out.RemoteHosts {
+		clearRemoteHostIDs(&out.RemoteHosts[index])
 	}
 	for index := range out.ManualNodes {
 		out.ManualNodes[index].ID = 0

@@ -79,7 +79,7 @@ func (e *ValidationError) Translate() []FieldIssue {
 	return append(out, global...)
 }
 
-var docIndexPattern = regexp.MustCompile(`^(stacks|users)\[(\d+)\]`)
+var docIndexPattern = regexp.MustCompile(`^(stacks|users|remote_hosts)\[(\d+)\]`)
 
 // describePath 把 stacks[1].xray... 写成 stack usa1 › xray...，便于在表单顶部阅读。
 func describePath(doc *configdoc.Document, path string) string {
@@ -98,6 +98,10 @@ func describePath(doc *configdoc.Document, path string) string {
 	case "users":
 		if index < len(doc.Users) {
 			name = "user " + doc.Users[index].Name
+		}
+	case "remote_hosts":
+		if index < len(doc.RemoteHosts) {
+			name = "remote host " + doc.RemoteHosts[index].Name
 		}
 	}
 	if rest == "" {

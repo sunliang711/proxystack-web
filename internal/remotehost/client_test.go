@@ -90,3 +90,53 @@ func TestParseRemoteXrayConfigDiscoversYangShape(t *testing.T) {
 	require.Len(t, inst.Clients, 2)
 	require.Len(t, inst.PreservedInbounds, 1)
 }
+
+func TestVlessListenModesAndNginxConfValidation(t *testing.T) {
+	priv, pub, err := domain.GenerateRealityKeyPair()
+	require.NoError(t, err)
+
+	render := func(mode string) map[string]any {
+		raw, rErr := RenderXrayJSON(NodeSpec{
+			Protocol:           ProtocolVless,
+			Server:             "vless.example.com",
+			Port:               8443,
+			ListenMode:         mode,
+			RealityDest:        "www.microsoft.com:443",
+			RealityServerNames: []string{"www.microsoft.com"},
+			RealityPrivateKey:  priv,
+			RealityPublicKey:   pub,
+			RealityShortIDs:    []string{"3be1be2c"},
+			Clients:            []ClientEntry{{UUID: "11111111-1111-4111-8111-111111111111", Email: "alice.u1"}},
+		})
+		require.NoError(t, rErr)
+		var doc map[string]any
+		require.NoError(t, json.Unmarshal(raw, &doc))
+		ib0 := doc["inbounds"].([]any)[0].(map[string]any)
+
+		inst, pErr := ParseRemoteXrayConfig("vless-reality", "/usr/local/etc/xray/vless-reality.json", raw, true, true, false)
+		require.NoError(t, pErr)
+		require.Equal(t, mode, inst.ListenMode)
+		return ib0
+	}
+
+	dual := render(ListenModeDual)
+	require.Equal(t, "::", dual["listen"])
+	_, hasSockopt := dual["streamSettings"].(map[string]any)["sockopt"]
+	require.False(t, hasSockopt)
+
+	v4 := render(ListenModeIPv4)
+	require.Equal(t, "0.0.0.0", v4["listen"])
+
+	v6 := render(ListenModeIPv6)
+	require.Equal(t, "::", v6["listen"])
+	sockopt := v6["streamSettings"].(map[string]any)["sockopt"].(map[string]any)
+	require.Equal(t, true, sockopt["v6only"])
+
+	conf, err := RenderNginxSiteConf("node.example.com", "/ws-safe", 8443, 10086)
+	require.NoError(t, err)
+	require.Contains(t, conf, "listen 8443 ssl http2;")
+	require.Contains(t, conf, "location /ws-safe {")
+
+	_, err = RenderNginxSiteConf("node.example.com", "/ws { return 200; } #", 443, 10086)
+	require.Error(t, err)
+}

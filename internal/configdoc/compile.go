@@ -45,7 +45,7 @@ func DisabledUsers(doc *Document) domain.DisabledUserSet {
 			}
 		}
 		for _, host := range doc.RemoteHosts {
-			if !user.Enabled || slices.Contains(user.PausedStacks, host.Name) {
+			if !user.Enabled {
 				disabled.Add("remote:"+host.Name, user.Name)
 			}
 		}

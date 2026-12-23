@@ -115,11 +115,13 @@ func remoteNodeSpecHash(host configdoc.RemoteHost) string {
 		Enabled            bool                   `json:"enabled"`
 		Protocol           string                 `json:"protocol"`
 		InboundTag         string                 `json:"inbound_tag"`
+		Server             string                 `json:"server"`
 		Port               int                    `json:"port"`
 		APIPort            int                    `json:"api_port"`
 		LogLevel           string                 `json:"log_level"`
 		TLSMode            string                 `json:"tls_mode"`
 		Domain             string                 `json:"domain"`
+		ACMEEmail          string                 `json:"acme_email"`
 		WSPath             string                 `json:"ws_path"`
 		LocalPort          int                    `json:"local_port"`
 		ListenMode         string                 `json:"listen_mode"`
@@ -133,8 +135,8 @@ func remoteNodeSpecHash(host configdoc.RemoteHost) string {
 	}
 	raw, _ := json.Marshal(hashPayload{
 		Enabled: host.Enabled, Protocol: host.Protocol, InboundTag: host.InboundTag,
-		Port: host.Port, APIPort: host.APIPort, LogLevel: host.LogLevel,
-		TLSMode: host.TLSMode, Domain: host.Domain, WSPath: host.WSPath, LocalPort: host.LocalPort,
+		Server: host.Server, Port: host.Port, APIPort: host.APIPort, LogLevel: host.LogLevel,
+		TLSMode: host.TLSMode, Domain: host.Domain, ACMEEmail: host.ACMEEmail, WSPath: host.WSPath, LocalPort: host.LocalPort,
 		ListenMode: host.ListenMode, Flow: host.Flow, RealityDest: host.RealityDest,
 		RealityServerNames: host.RealityServerNames, RealityPrivateKey: host.RealityPrivateKey,
 		RealityPublicKey: host.RealityPublicKey, RealityShortIDs: host.RealityShortIDs,
@@ -166,7 +168,7 @@ func buildRemoteNodeSpec(doc *configdoc.Document, host configdoc.RemoteHost, dis
 			continue
 		}
 		user := doc.Users[uIdx]
-		if !user.Enabled || slices.Contains(user.PausedStacks, host.Name) {
+		if !user.Enabled {
 			continue
 		}
 		profileName := domain.NormalizeUserProfile(ref.Profile)
@@ -355,9 +357,10 @@ func (s *Service) CreateRemoteHost(ctx context.Context, actor Actor, input confi
 
 // UpdateRemoteHost 修改远端主机配置；若仅增删用户/独立客户端且节点配置未变，自动热同步到已应用的主机。
 func (s *Service) UpdateRemoteHost(ctx context.Context, actor Actor, id int64, input configdoc.RemoteHost) (*RemoteHostView, error) {
-	if err := s.lockRemoteHostApply(id); err != nil {
+	if err := s.reserveRemoteApply(id); err != nil {
 		return nil, err
 	}
+	defer s.releaseRemoteApply(id)
 	var beforeHost configdoc.RemoteHost
 	var beforeDoc *configdoc.Document
 	var appliedRow *dbq.RemoteHost
@@ -399,7 +402,7 @@ func (s *Service) UpdateRemoteHost(ctx context.Context, actor Actor, id int64, i
 	if idx >= 0 && appliedRow != nil && appliedRow.LastApplyAt > 0 {
 		afterHost := doc.RemoteHosts[idx]
 		if remoteNodeSpecHash(afterHost) == appliedRow.AppliedHash {
-			s.syncRemoteHostClientDiff(ctx, beforeDoc, beforeHost, doc, afterHost)
+			s.syncRemoteHostClientDiff(ctx, beforeDoc, beforeHost, doc, afterHost, appliedRow.LastApplyAt)
 		}
 	}
 	return s.GetRemoteHost(ctx, id)
@@ -407,9 +410,10 @@ func (s *Service) UpdateRemoteHost(ctx context.Context, actor Actor, id int64, i
 
 // DeleteRemoteHost 删除远端主机档案。
 func (s *Service) DeleteRemoteHost(ctx context.Context, actor Actor, id int64) error {
-	if err := s.lockRemoteHostApply(id); err != nil {
+	if err := s.reserveRemoteApply(id); err != nil {
 		return err
 	}
+	defer s.releaseRemoteApply(id)
 	change := &ConfigChange{Action: ActionRemoteHost, Object: fmt.Sprint(id)}
 	_, err := s.mutateConfig(ctx, actor, change, func(doc *configdoc.Document) error {
 		idx := doc.RemoteHostByID(id)
@@ -425,15 +429,6 @@ func (s *Service) DeleteRemoteHost(ctx context.Context, actor Actor, id int64) e
 	return err
 }
 
-func (s *Service) lockRemoteHostApply(id int64) error {
-	s.remoteApplyMu.Lock()
-	defer s.remoteApplyMu.Unlock()
-	if s.remoteApplying[id] {
-		return errors.New("remote host is currently being applied")
-	}
-	return nil
-}
-
 func (s *Service) reserveRemoteApply(id int64) error {
 	s.remoteApplyMu.Lock()
 	defer s.remoteApplyMu.Unlock()
@@ -441,7 +436,7 @@ func (s *Service) reserveRemoteApply(id int64) error {
 		s.remoteApplying = map[int64]bool{}
 	}
 	if s.remoteApplying[id] {
-		return errors.New("an apply operation is already running for this remote host")
+		return errors.New("an operation is already running for this remote host")
 	}
 	s.remoteApplying[id] = true
 	return nil
@@ -493,19 +488,28 @@ func (s *Service) InspectRemoteHost(ctx context.Context, actor Actor, id int64) 
 			Summary: fmt.Sprintf("探测远端主机 %s（成功=%t）", host.Name, inspectErr == nil),
 		})
 	}); saveErr != nil {
-		return res, saveErr
+		return nil, saveErr
 	}
-	if inspectErr != nil && res == nil {
+	if inspectErr != nil {
 		return nil, &RemoteError{Message: inspectErr.Error()}
 	}
-	return res, nil
+	if res != nil {
+		sanitized := *res
+		sanitized.Instances = append([]remotehost.DiscoveredInstance(nil), res.Instances...)
+		for i := range sanitized.Instances {
+			sanitized.Instances[i].RealityPrivateKey = ""
+		}
+		return &sanitized, nil
+	}
+	return nil, nil
 }
 
 // AdoptRemoteHostInstance 从探测结果中导入存量 Xray 实例参数与独立客户端。
 func (s *Service) AdoptRemoteHostInstance(ctx context.Context, actor Actor, id int64, instanceName string) (*RemoteHostView, error) {
-	if err := s.lockRemoteHostApply(id); err != nil {
+	if err := s.reserveRemoteApply(id); err != nil {
 		return nil, err
 	}
+	defer s.releaseRemoteApply(id)
 	var row dbq.RemoteHost
 	err := s.Store.InTx(ctx, func(q *dbq.Queries) (err error) {
 		row, err = q.GetRemoteHost(ctx, id)
@@ -708,9 +712,10 @@ func (s *Service) ApplyRemoteHost(ctx context.Context, actor Actor, id int64) (i
 
 // AddRemoteHostClient 为远端主机添加一个独立客户端，若主机已应用则立即热更新。
 func (s *Service) AddRemoteHostClient(ctx context.Context, actor Actor, hostID int64, input configdoc.RemoteHostClient) (*RemoteHostView, error) {
-	if err := s.lockRemoteHostApply(hostID); err != nil {
+	if err := s.reserveRemoteApply(hostID); err != nil {
 		return nil, err
 	}
+	defer s.releaseRemoteApply(hostID)
 	input.ID = 0
 	input.Email = strings.TrimSpace(input.Email)
 	if strings.TrimSpace(input.UUID) == "" {
@@ -746,16 +751,17 @@ func (s *Service) AddRemoteHostClient(ctx context.Context, actor Actor, hostID i
 	}
 	idx := doc.RemoteHostByID(hostID)
 	if idx >= 0 && appliedRow != nil && appliedRow.LastApplyAt > 0 && remoteNodeSpecHash(doc.RemoteHosts[idx]) == appliedRow.AppliedHash {
-		s.syncRemoteHostClientDiff(ctx, beforeDoc, beforeHost, doc, doc.RemoteHosts[idx])
+		s.syncRemoteHostClientDiff(ctx, beforeDoc, beforeHost, doc, doc.RemoteHosts[idx], appliedRow.LastApplyAt)
 	}
 	return s.GetRemoteHost(ctx, hostID)
 }
 
 // UpdateRemoteHostClient 更新独立客户端的启停、备注或名称，若已应用则立即热同步。
 func (s *Service) UpdateRemoteHostClient(ctx context.Context, actor Actor, hostID, clientID int64, input configdoc.RemoteHostClient) (*RemoteHostView, error) {
-	if err := s.lockRemoteHostApply(hostID); err != nil {
+	if err := s.reserveRemoteApply(hostID); err != nil {
 		return nil, err
 	}
+	defer s.releaseRemoteApply(hostID)
 	var beforeHost configdoc.RemoteHost
 	var beforeDoc *configdoc.Document
 	var appliedRow *dbq.RemoteHost
@@ -812,16 +818,17 @@ func (s *Service) UpdateRemoteHostClient(ctx context.Context, actor Actor, hostI
 	}
 	idx := doc.RemoteHostByID(hostID)
 	if idx >= 0 && appliedRow != nil && appliedRow.LastApplyAt > 0 && remoteNodeSpecHash(doc.RemoteHosts[idx]) == appliedRow.AppliedHash {
-		s.syncRemoteHostClientDiff(ctx, beforeDoc, beforeHost, doc, doc.RemoteHosts[idx])
+		s.syncRemoteHostClientDiff(ctx, beforeDoc, beforeHost, doc, doc.RemoteHosts[idx], appliedRow.LastApplyAt)
 	}
 	return s.GetRemoteHost(ctx, hostID)
 }
 
 // DeleteRemoteHostClient 删除独立客户端，若已应用则立即热移除。
 func (s *Service) DeleteRemoteHostClient(ctx context.Context, actor Actor, hostID, clientID int64) (*RemoteHostView, error) {
-	if err := s.lockRemoteHostApply(hostID); err != nil {
+	if err := s.reserveRemoteApply(hostID); err != nil {
 		return nil, err
 	}
+	defer s.releaseRemoteApply(hostID)
 	var beforeHost configdoc.RemoteHost
 	var beforeDoc *configdoc.Document
 	var appliedRow *dbq.RemoteHost
@@ -862,7 +869,7 @@ func (s *Service) DeleteRemoteHostClient(ctx context.Context, actor Actor, hostI
 	}
 	idx := doc.RemoteHostByID(hostID)
 	if idx >= 0 && appliedRow != nil && appliedRow.LastApplyAt > 0 && remoteNodeSpecHash(doc.RemoteHosts[idx]) == appliedRow.AppliedHash {
-		s.syncRemoteHostClientDiff(ctx, beforeDoc, beforeHost, doc, doc.RemoteHosts[idx])
+		s.syncRemoteHostClientDiff(ctx, beforeDoc, beforeHost, doc, doc.RemoteHosts[idx], appliedRow.LastApplyAt)
 	}
 	return s.GetRemoteHost(ctx, hostID)
 }
@@ -1032,25 +1039,40 @@ func renderStandaloneClientConfig(host configdoc.RemoteHost, client configdoc.Re
 	}
 }
 
-func (s *Service) syncRemoteHostClientDiff(ctx context.Context, beforeDoc *configdoc.Document, beforeHost configdoc.RemoteHost, afterDoc *configdoc.Document, afterHost configdoc.RemoteHost) {
+func (s *Service) syncRemoteHostClientDiff(ctx context.Context, beforeDoc *configdoc.Document, beforeHost configdoc.RemoteHost, afterDoc *configdoc.Document, afterHost configdoc.RemoteHost, lastApplyAt int64) {
 	if s.RemoteHost == nil {
 		return
 	}
+	markPending := func(errMsg string) {
+		slog.Warn("remote host hot sync failed", "host", afterHost.Name, "err", errMsg)
+		_ = s.Store.InTx(context.WithoutCancel(ctx), func(q *dbq.Queries) error {
+			return q.UpdateRemoteHostApplyState(context.WithoutCancel(ctx), dbq.UpdateRemoteHostApplyStateParams{
+				LastApplyAt:    lastApplyAt,
+				LastApplyError: errMsg,
+				AppliedHash:    "",
+				ID:             afterHost.ID,
+			})
+		})
+	}
 	seed, err := s.loadPanelSSHSeed(ctx)
 	if err != nil {
-		slog.Warn("remote host client sync skipped", "host", afterHost.Name, "err", err)
+		markPending(err.Error())
 		return
 	}
 	auto := s.autoPaused(ctx)
 	beforeSpec, err := buildRemoteNodeSpec(beforeDoc, beforeHost, unionDisabled(configdoc.DisabledUsers(beforeDoc), auto))
 	if err != nil {
+		markPending(err.Error())
 		return
 	}
 	afterSpec, err := buildRemoteNodeSpec(afterDoc, afterHost, unionDisabled(configdoc.DisabledUsers(afterDoc), auto))
 	if err != nil {
+		markPending(err.Error())
 		return
 	}
-	s.applyRemoteClientDelta(ctx, sshutil.Identity{Seed: seed}, afterHost, beforeSpec, afterSpec)
+	if notes := s.applyRemoteClientDelta(ctx, sshutil.Identity{Seed: seed}, afterHost, beforeSpec, afterSpec); len(notes) > 0 {
+		markPending(strings.Join(notes, "; "))
+	}
 }
 
 func (s *Service) syncRemoteHostPauses(ctx context.Context, current *configdoc.Document, oldSet, newSet domain.DisabledUserSet) []string {

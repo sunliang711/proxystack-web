@@ -128,6 +128,18 @@ function open(index: number) {
   editing.value = { index, draft, yaml: draft.config ? YAML.stringify(draft.config) : DIRECT_SKELETON, yamlError: '' }
 }
 
+watch(
+  () => editing.value?.draft.protocol,
+  (protocol) => {
+    const draft = editing.value?.draft
+    if (!draft || protocol !== 'vless') return
+    draft.network = 'tcp'
+    draft.tls = true
+    if (!draft.flow) draft.flow = 'xtls-rprx-vision'
+    if (!draft.reality_fingerprint) draft.reality_fingerprint = 'chrome'
+  },
+)
+
 const DIRECT_SKELETON = 'type: vless\nserver: \nport: 443\n'
 
 const modeHints: Record<string, string> = {

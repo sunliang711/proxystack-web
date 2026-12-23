@@ -334,7 +334,7 @@ func RemoteHostDirectNodes(doc *Document) ([]sub.Node, error) {
 				return nil, fmt.Errorf("remote host %s references a missing user: %s", host.Name, ref.User)
 			}
 			user := doc.Users[uIdx]
-			if slices.Contains(user.PausedStacks, host.Name) {
+			if !user.Enabled {
 				continue
 			}
 			profileName := domain.NormalizeUserProfile(ref.Profile)

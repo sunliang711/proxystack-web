@@ -16,6 +16,7 @@ import (
 
 	"proxystack-web/internal/domain"
 	"proxystack-web/internal/domain/validation"
+	"proxystack-web/internal/remotehost"
 	"proxystack-web/internal/sshutil"
 )
 
@@ -913,6 +914,9 @@ func validateRemoteHosts(issues *Issues, doc *Document) {
 		if hostNames[host.Name] {
 			issues.add(path+".name", "duplicate remote host name: %s", host.Name)
 		}
+		if doc.StackByName(host.Name) >= 0 {
+			issues.add(path+".name", "remote host name conflicts with stack: %s", host.Name)
+		}
 		hostNames[host.Name] = true
 		if host.SSHHost == "" || !validHost(host.SSHHost) {
 			issues.add(path+".ssh_host", "must be an IP address or hostname")
@@ -946,8 +950,13 @@ func validateRemoteHosts(issues *Issues, doc *Document) {
 			if host.Domain == "" || !validHost(host.Domain) {
 				issues.add(path+".domain", "must be a domain name")
 			}
-			if !strings.HasPrefix(host.WSPath, "/") {
-				issues.add(path+".ws_path", "must start with /")
+			if !remotehost.ValidNginxWSPath(host.WSPath) {
+				issues.add(path+".ws_path", "must start with / and contain only safe URL path characters")
+			}
+			if host.ACMEEmail != "" {
+				if addr, err := mail.ParseAddress(host.ACMEEmail); err != nil || addr.Address != strings.TrimSpace(host.ACMEEmail) || strings.ContainsAny(host.ACMEEmail, " \t\r\n'\"`;") {
+					issues.add(path+".acme_email", "must be a valid email address")
+				}
 			}
 			if host.TLSMode == "nginx" {
 				checkPort(issues, path+".local_port", host.LocalPort)

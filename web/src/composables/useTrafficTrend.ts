@@ -7,7 +7,7 @@ import { recentDayRange, recentHourRange, trafficBounds } from '../util/traffic-
 export interface TrendQuery {
   level: 'hour' | 'day'
   span: number
-  view: 'user' | 'stack'
+  view: 'user' | 'stack' | 'remote_host'
   stacks?: number[]
   users?: number[]
 }

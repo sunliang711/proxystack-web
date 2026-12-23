@@ -8,7 +8,7 @@ import (
 
 // DiffEntry 是两个版本之间一个实体的变化。
 type DiffEntry struct {
-	Kind   string        `json:"kind" enum:"settings,user,stack,manual_node,remote_source,templates,safekeep"`
+	Kind   string        `json:"kind" enum:"settings,user,stack,remote_host,manual_node,remote_source,templates,safekeep"`
 	Name   string        `json:"name"`
 	Change string        `json:"change" enum:"added,removed,modified"`
 	Fields []FieldChange `json:"fields"`
@@ -43,6 +43,13 @@ func Diff(from, to *Document) []DiffEntry {
 		},
 		func(i int) (int64, string, any) {
 			return to.Stacks[i].ID, to.Stacks[i].Name, withoutStackIDs(to.Stacks[i])
+		})...)
+	entries = append(entries, diffEntities("remote_host", len(from.RemoteHosts), len(to.RemoteHosts),
+		func(i int) (int64, string, any) {
+			return from.RemoteHosts[i].ID, from.RemoteHosts[i].Name, withoutRemoteHostIDs(from.RemoteHosts[i])
+		},
+		func(i int) (int64, string, any) {
+			return to.RemoteHosts[i].ID, to.RemoteHosts[i].Name, withoutRemoteHostIDs(to.RemoteHosts[i])
 		})...)
 	nodeName := func(n ManualNode) string { return n.User + " / " + n.Remark }
 	entries = append(entries, diffEntities("manual_node", len(from.ManualNodes), len(to.ManualNodes),
@@ -96,6 +103,11 @@ func withoutUserIDs(user User) User {
 func withoutStackIDs(stack Stack) Stack {
 	clearStackIDs(&stack)
 	return stack
+}
+
+func withoutRemoteHostIDs(host RemoteHost) RemoteHost {
+	clearRemoteHostIDs(&host)
+	return host
 }
 
 func diffEntities(kind string, fromLen, toLen int, from, to func(int) (int64, string, any)) []DiffEntry {

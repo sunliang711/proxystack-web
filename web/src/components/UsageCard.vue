@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { NAlert, NButton, NCard, NEmpty, NPopconfirm, NProgress, NRadioButton, NRadioGroup, NSelect, NSpace, NTable, NText, useMessage } from 'naive-ui'
+import { NAlert, NButton, NCard, NEmpty, NPopconfirm, NProgress, NRadioButton, NRadioGroup, NSelect, NSpace, NTable, NTag, NText, useMessage } from 'naive-ui'
 import { RouterLink } from 'vue-router'
 import { api, problemMessage, type Schemas } from '../api/client'
 import { usePolling } from '../composables/usePolling'
@@ -15,7 +15,7 @@ const props = defineProps<{ userId: number; dailyLimit: number; quota: number }>
 /** 每次刷新到新的用量时通知页面，用于同步页面顶部的摘要。 */
 const emit = defineEmits<{ update: [usage: Schemas['UserUsage']] }>()
 const message = useMessage()
-const stackId = ref<number | null>(null)
+const targetKey = ref<string | null>(null)
 const labels = { daily: '每日阈值', quota: '月度额度', expired: '到期', schedule: '停服时段' } as const
 
 const { data: usage, loading, error, updatedAt, refresh: load } = usePolling<Schemas['UserUsage']>(() => props.userId, async (signal) => {
@@ -26,14 +26,14 @@ const { data: usage, loading, error, updatedAt, refresh: load } = usePolling<Sch
 const extraDraft = ref(0)
 const extraDirty = ref(false)
 watch(() => props.userId, () => {
-  stackId.value = null
+  targetKey.value = null
   extraDirty.value = false
   extraDraft.value = 0
 })
 watch(usage, (data) => {
   if (!data) return
   emit('update', data)
-  if (!data.by_stack.some((stack) => stack.stack_id === stackId.value)) stackId.value = null
+  if (!data.by_stack.some((stack) => `${stack.kind}:${stack.stack_id}` === targetKey.value)) targetKey.value = null
   if (!extraDirty.value) extraDraft.value = data.daily_extra_bytes ?? 0
 })
 
@@ -91,19 +91,26 @@ const effectiveDailyLimit = computed(() => (props.dailyLimit > 0 ? props.dailyLi
 
 const hasTime = (value: string) => new Date(value).getFullYear() > 1
 
-const selectedStacks = computed(() => (usage.value?.by_stack ?? []).filter((stack) => !stackId.value || stack.stack_id === stackId.value))
+const rowKeyOf = (stack: { kind: string; stack_id: number }) => `${stack.kind}:${stack.stack_id}`
+const selectedStacks = computed(() => (usage.value?.by_stack ?? []).filter((stack) => !targetKey.value || rowKeyOf(stack) === targetKey.value))
+const selectedTarget = computed(() => (targetKey.value && selectedStacks.value.length === 1 ? selectedStacks.value[0] : null))
 const selectedTotal = computed(() => selectedStacks.value.reduce((sum, stack) => ({ today: sum.today + total(stack.today), recent: sum.recent + total(stack.recent) }), { today: 0, recent: 0 }))
-const daily = computed(() => stackId.value ? selectedStacks.value[0]?.daily ?? [] : usage.value?.daily ?? [])
+const daily = computed(() => targetKey.value ? selectedStacks.value[0]?.daily ?? [] : usage.value?.daily ?? [])
 const series = computed(() => {
   const stacks = selectedStacks.value
   if (!stacks.length) return [{ name: '日用量', data: daily.value.map(total), slot: 0 }]
-  const shown: ChartSeries[] = stacks.slice(0, 7).map((stack, index) => ({ name: stack.stack, data: stack.daily.map(total), slot: index, entity: { kind: 'stack', id: stack.stack_id } }))
+  const shown: ChartSeries[] = stacks.slice(0, 7).map((stack, index) => ({
+    name: stack.kind === 'remote_host' ? `${stack.stack}（远端）` : stack.stack,
+    data: stack.daily.map(total),
+    slot: index,
+    entity: stack.kind === 'stack' ? { kind: 'stack', id: stack.stack_id } : undefined,
+  }))
   const rest = stacks.slice(7)
-  if (rest.length) shown.push({ name: '其他 Stack', data: daily.value.map((_, index) => rest.reduce((sum, stack) => sum + total(stack.daily[index]!), 0)), slot: undefined })
+  if (rest.length) shown.push({ name: '其他节点', data: daily.value.map((_, index) => rest.reduce((sum, stack) => sum + total(stack.daily[index]!), 0)), slot: undefined })
   return shown
 })
 const days = computed(() => daily.value.map((item) => item.day.slice(5)))
-const reference = computed(() => (!stackId.value && effectiveDailyLimit.value
+const reference = computed(() => (!targetKey.value && effectiveDailyLimit.value
   ? { value: effectiveDailyLimit.value, label: dailyExtra.value > 0 ? '今日总上限' : '每日阈值' }
   : undefined))
 
@@ -112,16 +119,33 @@ const view = ref<'daily' | 'hourly'>('hourly')
 const hours = ref(24)
 const hourOptions = [{ label: '24 小时', value: 24 }, { label: '48 小时', value: 48 }, { label: '7 天', value: 168 }]
 const { trend: hourly, error: hourlyError, load: loadHourly } = useTrafficTrend(() => view.value === 'hourly'
-  ? { level: 'hour', span: hours.value, view: 'stack', stacks: stackId.value ? [stackId.value] : [], users: [props.userId] }
+  ? {
+      level: 'hour',
+      span: hours.value,
+      view: selectedTarget.value?.kind === 'remote_host' ? 'remote_host' : 'stack',
+      stacks: selectedTarget.value ? [selectedTarget.value.stack_id] : [],
+      users: [props.userId],
+    }
   : null)
 watch(usage, (next, prev) => {
   if (next && prev) void loadHourly()
 })
-/** 在流量明细页查看同一用户、同一 Stack 的更长范围或导出。 */
-const trafficLink = computed(() => ({
-  name: 'traffic',
-  query: { level: view.value === 'hourly' ? 'hour' : 'day', users: String(props.userId), ...(stackId.value ? { stacks: String(stackId.value) } : {}) },
-}))
+/** 在流量明细页查看同一用户、同一节点（Stack 或远端主机）的更长范围或导出。 */
+const trafficLink = computed(() => {
+  const target = selectedTarget.value
+  return {
+    name: 'traffic',
+    query: {
+      level: view.value === 'hourly' ? 'hour' : 'day',
+      users: String(props.userId),
+      ...(target?.kind === 'remote_host'
+        ? { tab: 'remote_host', hosts: String(target.stack_id) }
+        : target
+          ? { stacks: String(target.stack_id) }
+          : {}),
+    },
+  }
+})
 </script>
 
 <template>
@@ -186,15 +210,21 @@ const trafficLink = computed(() => ({
         </div>
       </div>
       <div class="stack-head">
-        <NText strong>各 Stack 用量</NText>
-        <NSelect v-model:value="stackId" :options="usage.by_stack.map((stack) => ({ label: stack.stack, value: stack.stack_id }))" clearable filterable size="small" placeholder="全部 Stack" class="stack-select" />
+        <NText strong>各节点用量</NText>
+        <NSelect v-model:value="targetKey" :options="usage.by_stack.map((stack) => ({ label: stack.kind === 'remote_host' ? `${stack.stack}（远端主机）` : stack.stack, value: rowKeyOf(stack) }))" clearable filterable size="small" placeholder="全部 Stack / 远端主机" class="stack-select" />
       </div>
-      <NText depth="3" class="stack-note">今日用量和最近 30 天已保留的明细，趋势图可按小时或按天查看；额度和暂停仍以全部 Stack 的合计判定。</NText>
+      <NText depth="3" class="stack-note">今日用量和最近 30 天已保留的明细，趋势图可按小时或按天查看；额度和暂停仍以全部节点的合计判定。</NText>
       <div v-if="selectedStacks.length" class="table-scroll"><NTable :bordered="false" size="small">
-        <thead><tr><th>Stack</th><th>今日上行 / 下行</th><th>今日合计</th><th>近 30 天上行 / 下行</th><th>近 30 天合计</th></tr></thead>
+        <thead><tr><th>节点</th><th>今日上行 / 下行</th><th>今日合计</th><th>近 30 天上行 / 下行</th><th>近 30 天合计</th></tr></thead>
         <tbody>
-          <tr v-for="stack in selectedStacks" :key="stack.stack_id">
-            <td><EntityLink kind="stack" :id="stack.stack_id" :name="stack.stack" /></td>
+          <tr v-for="stack in selectedStacks" :key="rowKeyOf(stack)">
+            <td>
+              <NSpace v-if="stack.kind === 'remote_host'" :size="6" align="center">
+                <RouterLink :to="{ name: 'remote-hosts' }">{{ stack.stack }}</RouterLink>
+                <NTag size="small" :bordered="false" type="info">远端</NTag>
+              </NSpace>
+              <EntityLink v-else kind="stack" :id="stack.stack_id" :name="stack.stack" />
+            </td>
             <td>{{ formatBytes(stack.today.up) }} / {{ formatBytes(stack.today.down) }}</td>
             <td>{{ formatBytes(total(stack.today)) }}</td>
             <td>{{ formatBytes(stack.recent.up) }} / {{ formatBytes(stack.recent.down) }}</td>

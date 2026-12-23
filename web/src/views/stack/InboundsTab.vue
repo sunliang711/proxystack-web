@@ -175,6 +175,19 @@ const isUserProtocol = computed(() => ['vmess', 'vless', 'shadowsocks'].includes
 const isAuthProtocol = computed(() => ['socks5', 'http'].includes(editing.value?.draft.protocol ?? ''))
 const showUsers = computed(() => isUserProtocol.value || (isAuthProtocol.value && editing.value?.draft.sub))
 
+async function revealDraft() {
+  await props.reveal()
+  const current = editing.value
+  if (!current) return
+  const source = current.draft.id
+    ? props.stack.xray.inbounds.find((item) => item.id === current.draft.id)
+    : props.stack.xray.inbounds[current.index]
+  if (!source) return
+  current.draft.password = source.password
+  current.draft.auth_password = source.auth_password
+  current.draft.reality_private_key = source.reality_private_key
+}
+
 const generatingReality = ref(false)
 watch(
   () => editing.value?.draft.protocol,
@@ -320,7 +333,7 @@ async function generateRealityKeys() {
           </NFormItem>
           <NFormItem label="Private Key" v-bind="f('reality_private_key')">
             <NSpace vertical style="width: 100%" :size="6">
-              <SecretInput v-model:value="editing.draft.reality_private_key" :reveal="reveal" />
+              <SecretInput v-model:value="editing.draft.reality_private_key" :reveal="revealDraft" />
               <NButton size="small" :loading="generatingReality" @click="generateRealityKeys">生成 Reality 密钥对</NButton>
             </NSpace>
           </NFormItem>

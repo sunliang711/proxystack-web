@@ -115,6 +115,7 @@ async function reveal() {
     if (plain) {
       inbound.password = keep(inbound.password, plain.password)
       inbound.auth_password = keep(inbound.auth_password, plain.auth_password)
+      inbound.reality_private_key = keep(inbound.reality_private_key, plain.reality_private_key)
     }
   }
   for (const [listener, plain] of [[s.mihomo.socks, data.mihomo.socks], [s.mihomo.http, data.mihomo.http]] as const) {

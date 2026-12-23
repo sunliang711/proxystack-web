@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -91,11 +90,13 @@ func (SSHClient) Inspect(ctx context.Context, identity sshutil.Identity, endpoin
 		}
 	}
 
-	filesOut, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedShell(endpoint.SSHUser, "ls -1 "+XrayConfigDir+"/*.json 2>/dev/null || true"), nil)
+	filesOut, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedShell(endpoint.SSHUser, "find "+XrayConfigDir+" -maxdepth 1 -type f -name '*.json' 2>/dev/null | LC_ALL=C sort || true"), nil)
 	if err == nil {
-		paths := strings.Fields(string(filesOut))
-		sort.Strings(paths)
-		for _, path := range paths {
+		for _, line := range strings.Split(strings.ReplaceAll(string(filesOut), "\r\n", "\n"), "\n") {
+			path := strings.TrimSpace(line)
+			if path == "" {
+				continue
+			}
 			base := filepath.Base(path)
 			name := strings.TrimSuffix(base, ".json")
 			if name == "" || strings.HasPrefix(name, ".") {
@@ -191,7 +192,9 @@ func (SSHClient) ApplyNode(ctx context.Context, identity sshutil.Identity, endpo
 		enabled, _ := sshutil.RunTest(ctx, conn.Client, "systemctl is-enabled --quiet "+unit)
 		if active || enabled {
 			logf.log("Stopping conflicting service %s", unit)
-			_, _ = sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedCommand(endpoint.SSHUser, "systemctl disable --now "+unit), nil)
+			if _, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedCommand(endpoint.SSHUser, "systemctl disable --now "+unit), nil); err != nil {
+				return nil, fmt.Errorf("stop conflicting service %s failed: %w", unit, err)
+			}
 			res.StoppedConflicts = append(res.StoppedConflicts, unit)
 		}
 	}
@@ -257,7 +260,9 @@ func (SSHClient) AddClient(ctx context.Context, identity sshutil.Identity, endpo
 	}
 	tmpPatch := randomTempFile(".adu", ".json")
 	defer func() {
-		_, _ = sshutil.RunCommand(context.Background(), conn.Client, sshutil.PrivilegedCommand(endpoint.SSHUser, "rm -f "+tmpPatch), nil)
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = sshutil.RunCommand(cleanCtx, conn.Client, sshutil.PrivilegedCommand(endpoint.SSHUser, "rm -f "+tmpPatch), nil)
 	}()
 	if _, err := sshutil.RunCommand(ctx, conn.Client, sshutil.PrivilegedShell(endpoint.SSHUser, "umask 077 && cat > "+tmpPatch), strings.NewReader(string(patchBytes))); err != nil {
 		return err
@@ -399,18 +404,58 @@ func ensureVmessTLSAndNginx(ctx context.Context, client *ssh.Client, endpoint ss
 		}
 	}
 
-	confText := RenderNginxSiteConf(spec.Domain, spec.WSPath, spec.LocalPort)
+	confText, err := RenderNginxSiteConf(spec.Domain, spec.WSPath, spec.Port, spec.LocalPort)
+	if err != nil {
+		return false, err
+	}
 	confAvail := filepath.Join(NginxSitesAvailable, ServiceVmess+".conf")
 	confLink := filepath.Join(NginxSitesEnabled, ServiceVmess+".conf")
 	tmpConf := randomTempFile(".nginx", ".conf")
 	defer func() {
-		_, _ = sshutil.RunCommand(context.Background(), client, sshutil.PrivilegedCommand(endpoint.SSHUser, "rm -f "+tmpConf), nil)
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = sshutil.RunCommand(cleanCtx, client, sshutil.PrivilegedCommand(endpoint.SSHUser, "rm -f "+tmpConf), nil)
 	}()
 	if _, err := sshutil.RunCommand(ctx, client, sshutil.PrivilegedShell(endpoint.SSHUser, "umask 022 && cat > "+tmpConf), strings.NewReader(confText)); err != nil {
 		return false, err
 	}
-	applyNginx := fmt.Sprintf("mkdir -p /var/www/acme-challenge && mv %s %s && ln -sf %s %s && rm -f %s/default && nginx -t && systemctl enable nginx && systemctl reload nginx || systemctl restart nginx",
-		tmpConf, sshutil.ShellQuote(confAvail), sshutil.ShellQuote(confAvail), sshutil.ShellQuote(confLink), NginxSitesEnabled)
+	qAvail := sshutil.ShellQuote(confAvail)
+	qLink := sshutil.ShellQuote(confLink)
+	qDefault := sshutil.ShellQuote(filepath.Join(NginxSitesEnabled, "default"))
+	qDefaultAvail := sshutil.ShellQuote(filepath.Join(NginxSitesAvailable, "default"))
+	applyNginx := fmt.Sprintf(`set -e
+mkdir -p /var/www/acme-challenge
+BAK=""
+if [ -f %s ]; then
+  BAK=%s.bak
+  cp -p %s "$BAK"
+fi
+HAD_DEFAULT=0
+if [ -L %s ] || [ -f %s ]; then
+  HAD_DEFAULT=1
+fi
+mv %s %s
+ln -sf %s %s
+rm -f %s
+if ! nginx -t; then
+  if [ -n "$BAK" ] && [ -f "$BAK" ]; then
+    mv "$BAK" %s
+  else
+    rm -f %s %s
+  fi
+  if [ "$HAD_DEFAULT" = "1" ] && [ -f %s ]; then
+    ln -sf %s %s
+  fi
+  exit 1
+fi
+rm -f "$BAK"
+systemctl enable nginx
+{ systemctl reload nginx || systemctl restart nginx; }`,
+		qAvail, qAvail, qAvail,
+		qDefault, qDefault,
+		tmpConf, qAvail, qAvail, qLink, qDefault,
+		qAvail, qAvail, qLink,
+		qDefaultAvail, qDefaultAvail, qDefault)
 	if _, err := sshutil.RunCommand(ctx, client, sshutil.PrivilegedShell(endpoint.SSHUser, applyNginx), nil); err != nil {
 		return false, fmt.Errorf("configure nginx failed: %w", err)
 	}
@@ -424,7 +469,7 @@ func ensureAcmeInstalled(ctx context.Context, client *ssh.Client, endpoint sshut
 		return nil
 	}
 	logf.log("Installing acme.sh")
-	script := fmt.Sprintf("export DEBIAN_FRONTEND=noninteractive && (command -v socat >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq socat)) && curl -fsSL %s | sh -s email=%s",
+	script := fmt.Sprintf("export HOME=/root DEBIAN_FRONTEND=noninteractive && (command -v socat >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq socat)) && curl -fsSL %s | sh -s email=%s",
 		acmeInstallURL, sshutil.ShellQuote(email))
 	_, err := sshutil.RunCommand(ctx, client, sshutil.PrivilegedShell(endpoint.SSHUser, script), nil)
 	return err
@@ -436,13 +481,18 @@ func issueCertStandalone(ctx context.Context, client *ssh.Client, endpoint sshut
 	}
 	logf.log("Issuing TLS certificate via acme.sh standalone for %s", domain)
 	hook := "#!/bin/bash\nsystemctl restart xray@" + ServiceVmess + " >/dev/null 2>&1 || true\nexit 0\n"
-	script := fmt.Sprintf(`cat > /usr/local/bin/acme_reload_hook.sh <<'HOOKEOF'
+	qDom := sshutil.ShellQuote(domain)
+	qKey := sshutil.ShellQuote(fmt.Sprintf("%s/%s.key", CertDir, domain))
+	qPem := sshutil.ShellQuote(fmt.Sprintf("%s/%s.pem", CertDir, domain))
+	script := fmt.Sprintf(`set -e
+export HOME=/root
+cat > /usr/local/bin/acme_reload_hook.sh <<'HOOKEOF'
 %sHOOKEOF
 chmod +x /usr/local/bin/acme_reload_hook.sh
-/root/.acme.sh/acme.sh --issue -d %s --standalone
+/root/.acme.sh/acme.sh --home /root/.acme.sh --issue -d %s --standalone
 mkdir -p %s
-/root/.acme.sh/acme.sh --install-cert -d %s --key-file %s/%s.key --fullchain-file %s/%s.pem --reloadcmd /usr/local/bin/acme_reload_hook.sh`,
-		hook, sshutil.ShellQuote(domain), CertDir, sshutil.ShellQuote(domain), CertDir, domain, CertDir, domain)
+/root/.acme.sh/acme.sh --home /root/.acme.sh --install-cert -d %s --key-file %s --fullchain-file %s --reloadcmd /usr/local/bin/acme_reload_hook.sh`,
+		hook, qDom, CertDir, qDom, qKey, qPem)
 	_, err := sshutil.RunCommand(ctx, client, sshutil.PrivilegedShell(endpoint.SSHUser, script), nil)
 	return err
 }
@@ -454,7 +504,16 @@ func issueCertNginx(ctx context.Context, client *ssh.Client, endpoint sshutil.En
 	logf.log("Issuing TLS certificate via acme.sh webroot for %s", domain)
 	hook := "#!/bin/bash\nnginx -t >/dev/null 2>&1 || exit 0\nsystemctl reload nginx >/dev/null 2>&1 || systemctl restart nginx >/dev/null 2>&1 || true\nexit 0\n"
 	tempConf := fmt.Sprintf("server {\n    listen 80;\n    server_name %s;\n    location /.well-known/acme-challenge/ {\n        root /var/www/acme-challenge;\n    }\n}\n", domain)
-	script := fmt.Sprintf(`cat > /usr/local/bin/acme_reload_hook.sh <<'HOOKEOF'
+	qDom := sshutil.ShellQuote(domain)
+	qKey := sshutil.ShellQuote(fmt.Sprintf("%s/%s.key", CertDir, domain))
+	qPem := sshutil.ShellQuote(fmt.Sprintf("%s/%s.pem", CertDir, domain))
+	script := fmt.Sprintf(`set -e
+export HOME=/root
+cleanup_acme_temp() {
+  rm -f /etc/nginx/sites-available/acme-temp.conf /etc/nginx/sites-enabled/acme-temp.conf
+}
+trap cleanup_acme_temp EXIT
+cat > /usr/local/bin/acme_reload_hook.sh <<'HOOKEOF'
 %sHOOKEOF
 chmod +x /usr/local/bin/acme_reload_hook.sh
 mkdir -p /var/www/acme-challenge
@@ -462,12 +521,11 @@ cat > /etc/nginx/sites-available/acme-temp.conf <<'ACMEEOF'
 %sACMEEOF
 ln -sf /etc/nginx/sites-available/acme-temp.conf /etc/nginx/sites-enabled/acme-temp.conf
 rm -f /etc/nginx/sites-enabled/default
-nginx -t && systemctl enable --now nginx && systemctl reload nginx
-/root/.acme.sh/acme.sh --issue -d %s -w /var/www/acme-challenge
-rm -f /etc/nginx/sites-available/acme-temp.conf /etc/nginx/sites-enabled/acme-temp.conf
+nginx -t && systemctl enable --now nginx && { systemctl reload nginx || systemctl restart nginx; }
+/root/.acme.sh/acme.sh --home /root/.acme.sh --issue -d %s -w /var/www/acme-challenge
 mkdir -p %s
-/root/.acme.sh/acme.sh --install-cert -d %s --key-file %s/%s.key --fullchain-file %s/%s.pem --reloadcmd /usr/local/bin/acme_reload_hook.sh`,
-		hook, tempConf, sshutil.ShellQuote(domain), CertDir, sshutil.ShellQuote(domain), CertDir, domain, CertDir, domain)
+/root/.acme.sh/acme.sh --home /root/.acme.sh --install-cert -d %s --key-file %s --fullchain-file %s --reloadcmd /usr/local/bin/acme_reload_hook.sh`,
+		hook, tempConf, qDom, CertDir, qDom, qKey, qPem)
 	_, err := sshutil.RunCommand(ctx, client, sshutil.PrivilegedShell(endpoint.SSHUser, script), nil)
 	return err
 }
@@ -475,7 +533,9 @@ mkdir -p %s
 func writeValidatedXrayConfig(ctx context.Context, client *ssh.Client, endpoint sshutil.Endpoint, targetPath string, content []byte) error {
 	tmpPath := randomTempFile(".xray", ".json")
 	defer func() {
-		_, _ = sshutil.RunCommand(context.Background(), client, sshutil.PrivilegedCommand(endpoint.SSHUser, "rm -f "+tmpPath), nil)
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = sshutil.RunCommand(cleanCtx, client, sshutil.PrivilegedCommand(endpoint.SSHUser, "rm -f "+tmpPath), nil)
 	}()
 	if _, err := sshutil.RunCommand(ctx, client, sshutil.PrivilegedShell(endpoint.SSHUser, "mkdir -p "+XrayConfigDir+" && umask 077 && cat > "+tmpPath), strings.NewReader(string(content))); err != nil {
 		return fmt.Errorf("write temporary xray config: %w", err)

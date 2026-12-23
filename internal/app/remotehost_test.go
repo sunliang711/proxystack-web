@@ -252,4 +252,35 @@ func TestRemoteHostLifecycleClientsTrafficAndIntegrations(t *testing.T) {
 	_, err = h.svc.UpdateUser(ctx, actor, aliceUser.ID, aliceUser)
 	require.NoError(t, err)
 	require.Contains(t, fake.RemovedEmails, aliceEmail)
+
+	// 8. 探测结果返回时剥离 RealityPrivateKey，但接管仍可完整导入，且探测失败返回错误而非 200。
+	priv, pub, err := domain.GenerateRealityKeyPair()
+	require.NoError(t, err)
+	fake.InspectResult = &remotehost.InspectResult{
+		OS:   "linux",
+		Arch: "amd64",
+		Sudo: true,
+		Instances: []remotehost.DiscoveredInstance{
+			{
+				Name:               "vless-reality",
+				Protocol:           remotehost.ProtocolVless,
+				Port:               443,
+				ListenMode:         remotehost.ListenModeDual,
+				Flow:               remotehost.DefaultVlessFlow,
+				RealityDest:        "www.microsoft.com:443",
+				RealityServerNames: []string{"www.microsoft.com"},
+				RealityPrivateKey:  priv,
+				RealityPublicKey:   pub,
+				RealityShortIDs:    []string{"abcd1234"},
+			},
+		},
+	}
+	vlessInspect, err := h.svc.InspectRemoteHost(ctx, actor, vlessView.ID)
+	require.NoError(t, err)
+	require.Empty(t, vlessInspect.Instances[0].RealityPrivateKey)
+
+	fake.InspectErr = context.DeadlineExceeded
+	_, err = h.svc.InspectRemoteHost(ctx, actor, vlessView.ID)
+	require.Error(t, err)
+	fake.InspectErr = nil
 }

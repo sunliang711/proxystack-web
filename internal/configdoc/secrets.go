@@ -30,7 +30,7 @@ var ErrPassphraseRequired = errors.New("the file is encrypted; a passphrase is r
 var ErrWrongPassphrase = errors.New("wrong passphrase")
 
 // secretField 指向文档中的一个凭据字段。Regenerate 为空表示外部凭据（例如上游代理的密码），
-// 无法在本机重新生成，「不包含」模式下照常输出。
+// 无法在本机重新生成，「不包含」模式下照常输出（服务端 Reality 私钥在「不包含」模式下也会显式清空）。
 type secretField struct {
 	Value      *string
 	Regenerate func() string
@@ -143,6 +143,14 @@ func ApplySecrets(doc *Document, mode, passphrase string) error {
 			if field.Regenerate != nil && field.Value != nil {
 				*field.Value = ""
 			}
+		}
+		for stackIndex := range doc.Stacks {
+			for inboundIndex := range doc.Stacks[stackIndex].Xray.Inbounds {
+				doc.Stacks[stackIndex].Xray.Inbounds[inboundIndex].RealityPrivateKey = ""
+			}
+		}
+		for hostIndex := range doc.RemoteHosts {
+			doc.RemoteHosts[hostIndex].RealityPrivateKey = ""
 		}
 		return nil
 	case SecretsEncrypted:
