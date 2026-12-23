@@ -38,7 +38,7 @@ const adoptingName = ref('')
 
 const inspectModal = ref<{ host: RemoteHostView; result: InspectResult } | null>(null)
 const clientsHost = ref<RemoteHostView | null>(null)
-const editing = ref<{ id?: number; setupMode: 'adopt' | 'deploy'; draft: RemoteHost; authorizedKeysEntry?: string } | null>(null)
+const editing = ref<{ id?: number; allowModeSwitch: boolean; setupMode: 'adopt' | 'deploy'; draft: RemoteHost; authorizedKeysEntry?: string } | null>(null)
 const errors = ref<FormErrors>(emptyErrors())
 const overridesOpen = ref<string[]>([])
 const userFilter = ref('')
@@ -118,13 +118,20 @@ function openCreate() {
   errors.value = emptyErrors()
   userFilter.value = ''
   overridesOpen.value = []
-  editing.value = { setupMode: 'adopt', draft: blankHost() }
+  editing.value = { allowModeSwitch: true, setupMode: 'adopt', draft: blankHost() }
 }
 
 function openEdit(view: RemoteHostView) {
   errors.value = emptyErrors()
   userFilter.value = ''
   overridesOpen.value = []
+  const neverInspected = Date.parse(view.last_apply_at) <= 0 && !view.last_inspect?.os
+  const hasCustomNode =
+    view.protocol === 'vmess' ||
+    view.users.length > 0 ||
+    view.clients.length > 0 ||
+    view.direct_sub ||
+    (!!view.reality_dest && view.reality_dest !== 'www.microsoft.com:443')
   const draft: RemoteHost = JSON.parse(JSON.stringify({
     id: view.id,
     name: view.name,
@@ -162,7 +169,13 @@ function openEdit(view: RemoteHostView) {
     remark: view.remark ?? '',
     display_template: view.display_template ?? '',
   }))
-  editing.value = { id: view.id, setupMode: 'deploy', draft, authorizedKeysEntry: view.authorized_keys_entry }
+  editing.value = {
+    id: view.id,
+    allowModeSwitch: neverInspected,
+    setupMode: neverInspected && !hasCustomNode ? 'adopt' : 'deploy',
+    draft,
+    authorizedKeysEntry: view.authorized_keys_entry,
+  }
 }
 
 watch(
@@ -299,7 +312,7 @@ async function saveHost(inspectAfter = false) {
   if (!editing.value) return
   saving.value = true
   const { id, setupMode, draft } = editing.value
-  if (!id && setupMode === 'adopt' && !draft.server) {
+  if (setupMode === 'adopt' && !draft.server) {
     draft.server = draft.ssh_host
   }
   const res = id
@@ -518,14 +531,14 @@ const columns: DataTableColumns<RemoteHostView> = [
     <NDrawerContent v-if="editing" :title="editing.id ? `编辑远端主机：${editing.draft.name}` : '添加远端主机'" closable>
       <ErrorList :errors="errors.global" />
       <NForm label-placement="left" label-width="140">
-        <NFormItem v-if="!editing.id" label="接入方式">
+        <NFormItem v-if="editing.allowModeSwitch" label="接入方式">
           <NRadioGroup v-model:value="editing.setupMode">
             <NRadioButton value="adopt">接管已有服务（先探测导入）</NRadioButton>
             <NRadioButton value="deploy">全新部署节点</NRadioButton>
           </NRadioGroup>
         </NFormItem>
 
-        <NAlert v-if="!editing.id && editing.setupMode === 'adopt'" type="info" :bordered="false" style="margin-bottom: 16px">
+        <NAlert v-if="editing.setupMode === 'adopt'" type="info" :bordered="false" style="margin-bottom: 16px">
           只填名称与 SSH 信息即可保存，<b>不会覆盖或修改远端现有服务</b>。保存后点击「探测 → 接管此实例」，即可把原节点协议参数、现有客户端以及附加的 SOCKS 等入站自动导入面板；最后点列表上的「应用」才会补全 API/Stats 并接管流量统计。
         </NAlert>
         <NAlert v-else type="info" :bordered="false" style="margin-bottom: 16px">
@@ -574,7 +587,7 @@ const columns: DataTableColumns<RemoteHostView> = [
           />
         </NCard>
 
-        <template v-if="editing.id || editing.setupMode === 'deploy'">
+        <template v-if="editing.setupMode === 'deploy'">
         <NCard size="small" title="节点协议与参数（VMess / VLESS 二选一，仅点「应用」后写入远端）" style="margin-bottom: 16px">
           <NFormItem label="节点协议" required v-bind="f('protocol')">
             <NRadioGroup v-model:value="editing.draft.protocol">
@@ -723,8 +736,8 @@ const columns: DataTableColumns<RemoteHostView> = [
       <template #footer>
         <NSpace justify="end">
           <NButton @click="editing = null">取消</NButton>
-          <NButton v-if="!editing.id && editing.setupMode === 'adopt'" :loading="saving" :disabled="!editing.draft.name || !editing.draft.ssh_host" @click="saveHost(false)">仅保存 SSH</NButton>
-          <NButton v-if="!editing.id && editing.setupMode === 'adopt'" type="primary" :loading="saving" :disabled="!editing.draft.name || !editing.draft.ssh_host" @click="saveHost(true)">保存并立即探测</NButton>
+          <NButton v-if="editing.setupMode === 'adopt'" :loading="saving" :disabled="!editing.draft.name || !editing.draft.ssh_host" @click="saveHost(false)">仅保存 SSH</NButton>
+          <NButton v-if="editing.setupMode === 'adopt'" type="primary" :loading="saving" :disabled="!editing.draft.name || !editing.draft.ssh_host" @click="saveHost(true)">保存并立即探测</NButton>
           <NButton v-else type="primary" :loading="saving" :disabled="!editing.draft.name || !editing.draft.ssh_host" @click="saveHost(false)">保存配置</NButton>
         </NSpace>
       </template>
