@@ -1091,6 +1091,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/remote-hosts/resolve-upstream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 将远端主机上游解析为外部节点配置（记入审计日志） */
+        post: operations["resolveRemoteHostUpstream"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/remote-hosts/{id}": {
         parameters: {
             query?: never;
@@ -3967,6 +3984,17 @@ export interface components {
         ResetInputBody: {
             new_password: string;
             token: string;
+        };
+        ResolveRemoteHostUpstreamInputBody: {
+            profile?: string;
+            remote_client?: string;
+            remote_host: string;
+            user?: string;
+        };
+        ResolveRemoteHostUpstreamOutputBody: {
+            config: {
+                [key: string]: unknown;
+            } | null;
         };
         RestoreOptions: {
             external_host?: string;
@@ -6974,6 +7002,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RemoteHostView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    resolveRemoteHostUpstream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveRemoteHostUpstreamInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolveRemoteHostUpstreamOutputBody"];
                 };
             };
             /** @description Error */

@@ -908,6 +908,35 @@ func (s *Service) GetRemoteHostClientConfig(ctx context.Context, actor Actor, ho
 	return renderStandaloneClientConfig(host, *client)
 }
 
+// ResolveRemoteHostUpstreamConfig 把 remote-host 上游参数展开为等效外部节点（raw）的 mihomo 配置。
+func (s *Service) ResolveRemoteHostUpstreamConfig(ctx context.Context, actor Actor, upstream configdoc.Upstream) (configdoc.RawMapping, error) {
+	if strings.TrimSpace(upstream.RemoteHost) == "" {
+		return configdoc.RawMapping{}, &FieldError{Field: "remote_host", Message: "is required"}
+	}
+	if upstream.RemoteClient != "" && (upstream.User != "" || upstream.Profile != "") {
+		return configdoc.RawMapping{}, &FieldError{Field: "remote_client", Message: "cannot be combined with user/profile"}
+	}
+	doc, err := s.LoadConfig(ctx)
+	if err != nil {
+		return configdoc.RawMapping{}, err
+	}
+	upstream.Type = "remote-host"
+	config, err := configdoc.CompileRemoteHostUpstream(doc, upstream)
+	if err != nil {
+		return configdoc.RawMapping{}, &FieldError{Field: "remote_host", Message: err.Error()}
+	}
+	object := "remote_host:" + upstream.RemoteHost
+	if upstream.RemoteClient != "" {
+		object += ":client:" + upstream.RemoteClient
+	} else if upstream.User != "" {
+		object += ":user:" + upstream.User
+	}
+	if err := s.AuditSecretView(ctx, actor, object); err != nil {
+		return configdoc.RawMapping{}, err
+	}
+	return config, nil
+}
+
 func renderStandaloneClientConfig(host configdoc.RemoteHost, client configdoc.RemoteHostClient) (*RemoteHostClientConfig, error) {
 	name := host.Name + "-" + client.Email
 	switch host.Protocol {

@@ -80,6 +80,22 @@ type remoteHostClientConfigOutput struct {
 	Body         app.RemoteHostClientConfig
 }
 
+type resolveRemoteHostUpstreamInput struct {
+	Body struct {
+		RemoteHost   string `json:"remote_host"`
+		User         string `json:"user,omitempty"`
+		Profile      string `json:"profile,omitempty"`
+		RemoteClient string `json:"remote_client,omitempty"`
+	}
+}
+
+type resolveRemoteHostUpstreamOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Config configdoc.RawMapping `json:"config"`
+	}
+}
+
 func registerRemoteHosts(api huma.API, s *Server) {
 	reg := func(op huma.Operation) huma.Operation {
 		op.Tags = []string{"remote-hosts"}
@@ -217,5 +233,20 @@ func registerRemoteHosts(api huma.API, s *Server) {
 				return nil, toHTTPError(err)
 			}
 			return &remoteHostClientConfigOutput{CacheControl: "no-store", Body: *cfg}, nil
+		})
+	huma.Register(api, reg(huma.Operation{OperationID: "resolveRemoteHostUpstream", Method: http.MethodPost, Path: "/api/remote-hosts/resolve-upstream", Summary: "将远端主机上游解析为外部节点配置（记入审计日志）"}),
+		func(ctx context.Context, in *resolveRemoteHostUpstreamInput) (*resolveRemoteHostUpstreamOutput, error) {
+			cfg, err := s.svc.ResolveRemoteHostUpstreamConfig(ctx, actorFrom(ctx), configdoc.Upstream{
+				RemoteHost:   in.Body.RemoteHost,
+				User:         in.Body.User,
+				Profile:      in.Body.Profile,
+				RemoteClient: in.Body.RemoteClient,
+			})
+			if err != nil {
+				return nil, toHTTPError(err)
+			}
+			out := &resolveRemoteHostUpstreamOutput{CacheControl: "no-store"}
+			out.Body.Config = cfg
+			return out, nil
 		})
 }

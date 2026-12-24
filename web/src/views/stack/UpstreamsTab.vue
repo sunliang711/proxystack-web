@@ -7,7 +7,7 @@ import {
   NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSpace, NSwitch, NTabPane, NTabs, NTag, NText, useMessage,
   type DataTableColumns,
 } from 'naive-ui'
-import { fieldState, hasErrorsUnder, type FormErrors, type Schemas } from '../../api/client'
+import { api, fieldState, hasErrorsUnder, problemMessage, type FormErrors, type Schemas } from '../../api/client'
 import CodeEditor from '../../components/CodeEditor.vue'
 import DirectOverrides from './DirectOverrides.vue'
 import EntityLink from '../../components/EntityLink.vue'
@@ -71,6 +71,8 @@ const editing = ref<{ index: number; draft: Upstream; config: RawConfig } | null
 const yamlText = ref('')
 const yamlError = ref('')
 const editorTab = ref<'form' | 'yaml'>('form')
+const convertingIndex = ref<number | null>(null)
+const convertingDraft = ref(false)
 
 const rows = computed(() => props.stack.mihomo.upstreams.map((upstream, index) => ({ ...upstream, _index: index })))
 
@@ -121,9 +123,17 @@ const columns = computed<DataTableColumns<Upstream & { _index: number }>>(() => 
   {
     title: '操作',
     key: 'actions',
-    width: 140,
+    width: 240,
     render: (row) =>
-      h(NSpace, { size: 4 }, () => [
+      h(NSpace, { size: 4, wrap: false }, () => [
+        row.type === 'remote-host'
+          ? h(NButton, {
+            size: 'small',
+            loading: convertingIndex.value === row._index,
+            disabled: convertingIndex.value !== null && convertingIndex.value !== row._index,
+            onClick: () => convertRowToRaw(row._index),
+          }, () => '转为外部节点')
+          : null,
         h(NButton, { size: 'small', onClick: () => open(row._index) }, () => '编辑'),
         h(NPopconfirm, { onPositiveClick: () => remove(row._index) }, {
           trigger: () => h(NButton, { size: 'small', type: 'error', quaternary: true }, () => '删除'),
@@ -163,16 +173,67 @@ function open(index: number) {
   editorTab.value = protocol.value === 'other' ? 'yaml' : 'form'
 }
 
+/** 清空非外部节点字段并写入外部节点配置。 */
+function applyRawConfig(target: Upstream, config: RawConfig) {
+  target.type = 'raw'
+  target.config = config
+  target.stack = ''
+  target.inbound = ''
+  target.remote_host = ''
+  target.remote_client = ''
+  target.user = ''
+  target.profile = ''
+}
+
+/** 请求后端将远端主机上游解析为等效的外部节点配置。 */
+async function resolveRemoteHostConfig(upstream: Pick<Upstream, 'remote_host' | 'user' | 'profile' | 'remote_client'>): Promise<RawConfig | null> {
+  const { data, error } = await api.POST('/api/remote-hosts/resolve-upstream', {
+    body: {
+      remote_host: upstream.remote_host ?? '',
+      user: upstream.user || undefined,
+      profile: upstream.profile || undefined,
+      remote_client: upstream.remote_client || undefined,
+    },
+  })
+  if (error || !data?.config) {
+    message.error(problemMessage(error, '转为外部节点失败'))
+    return null
+  }
+  return data.config as RawConfig
+}
+
+async function convertRowToRaw(index: number) {
+  const upstream = props.stack.mihomo.upstreams[index]
+  if (!upstream || upstream.type !== 'remote-host') return
+  convertingIndex.value = index
+  const config = await resolveRemoteHostConfig(upstream)
+  convertingIndex.value = null
+  if (!config) return
+  applyRawConfig(upstream, config)
+  message.success('已转为外部节点，保存后生效')
+}
+
+async function convertDraftToRaw() {
+  if (!editing.value || editing.value.draft.type !== 'remote-host' || referenceMissing.value) return
+  convertingDraft.value = true
+  const config = await resolveRemoteHostConfig(editing.value.draft)
+  convertingDraft.value = false
+  if (!config || !editing.value) return
+  editing.value.config = config
+  applyRawConfig(editing.value.draft, config)
+  yamlText.value = YAML.stringify(config)
+  yamlError.value = ''
+  editorTab.value = protocol.value === 'other' ? 'yaml' : 'form'
+  message.success('已转为外部节点，暂存并保存后生效')
+}
+
 /** Stage the selected connection and discard fields from the other type. */
 function confirm() {
   if (!editing.value || referenceMissing.value) return
   const { index, draft, config } = editing.value
   draft.config = draft.type === 'raw' ? config : null
   if (draft.type === 'raw') {
-    draft.stack = ''
-    draft.inbound = ''
-    draft.user = ''
-    draft.profile = ''
+    applyRawConfig(draft, config)
   }
   if (index < props.stack.mihomo.upstreams.length) {
     const oldName = props.stack.mihomo.upstreams[index].name
@@ -512,6 +573,14 @@ const f = (path: string, hint?: string) => fieldState(props.errors, `${prefix.va
               @update:profile="(v: string) => { if (editing) editing.draft.profile = v }"
               @update:remote-client="(v: string) => { if (editing) editing.draft.remote_client = v }"
             />
+          </NFormItem>
+          <NFormItem label="转为外部节点">
+            <NSpace vertical :size="4">
+              <NButton size="small" :loading="convertingDraft" :disabled="referenceMissing" @click="convertDraftToRaw">
+                一键转为外部节点
+              </NButton>
+              <NText depth="3" style="font-size: 12px">将当前远端主机与凭据展开为静态外部节点配置，转换后与远端主机不再关联。</NText>
+            </NSpace>
           </NFormItem>
         </template>
         <template v-else-if="isInboundReference(editing.draft.type)">

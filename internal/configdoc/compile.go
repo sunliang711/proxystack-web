@@ -418,6 +418,15 @@ func hostPort(host string, port int) string {
 	return host + ":" + strconv.Itoa(port)
 }
 
+// CompileRemoteHostUpstream 把引用远端主机的上游解析为等效的 mihomo 外部节点（raw）配置。
+func CompileRemoteHostUpstream(doc *Document, upstream Upstream) (RawMapping, error) {
+	node, err := compileRemoteHostUpstream(doc, upstream)
+	if err != nil {
+		return RawMapping{}, err
+	}
+	return RawMapping{Node: node}, nil
+}
+
 func compileRemoteHostUpstream(doc *Document, upstream Upstream) (*yaml.Node, error) {
 	if doc == nil {
 		return nil, fmt.Errorf("document is required for remote-host upstream")

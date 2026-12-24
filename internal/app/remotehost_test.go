@@ -283,4 +283,32 @@ func TestRemoteHostLifecycleClientsTrafficAndIntegrations(t *testing.T) {
 	_, err = h.svc.InspectRemoteHost(ctx, actor, vlessView.ID)
 	require.Error(t, err)
 	fake.InspectErr = nil
+
+	// 9. 一键解析远端主机上游为外部节点配置：同时支持独立客户端（vmess）和托管用户（vless），并校验互斥参数。
+	vmessRaw, err := h.svc.ResolveRemoteHostUpstreamConfig(ctx, actor, configdoc.Upstream{
+		RemoteHost:   "yang",
+		RemoteClient: "kefu",
+	})
+	require.NoError(t, err)
+	vmessType, _ := vmessRaw.Get("type")
+	vmessUUID, _ := vmessRaw.Get("uuid")
+	require.Equal(t, "vmess", vmessType)
+	require.Equal(t, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", vmessUUID)
+
+	vlessRaw, err := h.svc.ResolveRemoteHostUpstreamConfig(ctx, actor, configdoc.Upstream{
+		RemoteHost: "tokyo-vless",
+		User:       "alice",
+	})
+	require.NoError(t, err)
+	vlessType, _ := vlessRaw.Get("type")
+	vlessUUID, _ := vlessRaw.Get("uuid")
+	require.Equal(t, "vless", vlessType)
+	require.Equal(t, aliceUser.UUID, vlessUUID)
+
+	_, err = h.svc.ResolveRemoteHostUpstreamConfig(ctx, actor, configdoc.Upstream{
+		RemoteHost:   "yang",
+		RemoteClient: "kefu",
+		User:         "alice",
+	})
+	require.Error(t, err)
 }

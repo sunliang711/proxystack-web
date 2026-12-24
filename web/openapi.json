@@ -5626,6 +5626,43 @@
         ],
         "type": "object"
       },
+      "ResolveRemoteHostUpstreamInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "type": "string"
+          },
+          "remote_client": {
+            "type": "string"
+          },
+          "remote_host": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "remote_host"
+        ],
+        "type": "object"
+      },
+      "ResolveRemoteHostUpstreamOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "config"
+        ],
+        "type": "object"
+      },
       "RestoreOptions": {
         "additionalProperties": false,
         "properties": {
@@ -11837,6 +11874,59 @@
           }
         ],
         "summary": "创建远端主机",
+        "tags": [
+          "remote-hosts"
+        ]
+      }
+    },
+    "/api/remote-hosts/resolve-upstream": {
+      "post": {
+        "operationId": "resolveRemoteHostUpstream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveRemoteHostUpstreamInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveRemoteHostUpstreamOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "将远端主机上游解析为外部节点配置（记入审计日志）",
         "tags": [
           "remote-hosts"
         ]
