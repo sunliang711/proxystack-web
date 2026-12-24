@@ -113,13 +113,14 @@ test('直连校验错误触发展开（含手动收起后再次保存报错）�
   assert.deepEqual(state.directExpanded.value, [])
 })
 
-test('直连上游计数只统计外部节点（raw），不把远端主机算入其中', (t) => {
+test('直连上游计数只统计独立节点（node/raw），不把远端主机算入其中', (t) => {
   const { state } = setup(t, {
     stack: makeStack(3, {
       mihomo: {
         upstreams: [
+          { name: 'ext-node', type: 'node', node: 'hk-1', enabled: true },
           { name: 'ext-1', type: 'raw', enabled: true, config: { type: 'vmess', server: '1.1.1.1', port: 443 } },
-          { name: 'ext-off', type: 'raw', enabled: false, config: { type: 'vmess', server: '1.1.1.2', port: 443 } },
+          { name: 'ext-off', type: 'node', node: 'hk-off', enabled: false },
           { name: 'rh-1', type: 'remote-host', enabled: true, remote_host: 'hk-1', user: 'alice' },
         ],
         groups: [],
@@ -127,6 +128,6 @@ test('直连上游计数只统计外部节点（raw），不把远端主机算�
       },
     }),
   })
-  assert.equal(state.externalCount.value, 1)
-  assert.equal(state.directSourceCount.value, 1)
+  assert.equal(state.externalCount.value, 2)
+  assert.equal(state.directSourceCount.value, 2)
 })

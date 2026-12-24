@@ -126,7 +126,7 @@ const f = (path: string, hint?: string) => fieldState(props.errors, `${prefix.va
           <OrderedPicker v-model:value="editing.draft.proxies" :options="candidates" />
         </NFormItem>
         <NFormItem label="订阅来源" v-bind="f('use', '动态引用订阅中的节点，可与静态成员同时使用')">
-          <NSelect v-model:value="editing.draft.use" multiple :options="(stack.mihomo.providers ?? []).map((source) => ({ label: source.name, value: source.name }))" />
+          <NSelect v-model:value="editing.draft.use" multiple :options="(stack.mihomo.provider_refs ?? []).map((name) => ({ label: name, value: name }))" />
         </NFormItem>
         <template v-if="editing.draft.type !== 'select'">
           <NFormItem label="url" v-bind="f('url')">

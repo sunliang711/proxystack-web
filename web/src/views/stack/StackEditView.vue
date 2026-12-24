@@ -106,10 +106,6 @@ async function reveal() {
   const keep = (current: string, plain: string) => (current === MASKED ? plain : current)
   s.mihomo.controller_secret = keep(s.mihomo.controller_secret, data.mihomo.controller_secret)
   s.xray.outbound.password = keep(s.xray.outbound.password, data.xray.outbound.password)
-  for (const provider of s.mihomo.providers ?? []) {
-    const plain = data.mihomo.providers?.find((item) => item.id === provider.id)
-    if (plain) provider.url = keep(provider.url, plain.url)
-  }
   for (const inbound of s.xray.inbounds) {
     const plain = data.xray.inbounds.find((i) => i.id === inbound.id)
     if (plain) {
@@ -165,7 +161,7 @@ function tabFor(path: string): string {
   if (path.startsWith('xray.inbounds')) return 'inbounds'
   if (path.startsWith('xray.outbound')) return 'outbound'
   if (path.startsWith('xray')) return 'xray'
-  if (path.startsWith('mihomo.upstreams') || path.startsWith('mihomo.providers')) return 'upstreams'
+  if (path.startsWith('mihomo.upstreams') || path.startsWith('mihomo.providers') || path.startsWith('mihomo.provider_refs')) return 'upstreams'
   if (path.startsWith('mihomo.groups')) return 'groups'
   if (path.startsWith('mihomo.rules')) return 'rules'
   if (path.startsWith('mihomo')) return 'mihomo'
@@ -203,12 +199,12 @@ const groupLabel = (name: string, label: string) => () => {
 /** 按配置结构判断是否为聚合 stack：出站交给本 stack 的 Mihomo，已启用的上游全部引用其他 stack 的入站。 */
 const relaysOnly = computed(() => {
   const s = stack.value
-  if (!s || s.xray.outbound.type !== 'mihomo' || !s.mihomo.enabled || s.mihomo.providers?.length) return false
+  if (!s || s.xray.outbound.type !== 'mihomo' || !s.mihomo.enabled || s.mihomo.providers?.length || s.mihomo.provider_refs?.length) return false
   const active = s.mihomo.upstreams.filter((upstream) => upstream.enabled !== false)
   return active.length > 0 && active.every((upstream) => isInboundReference(upstream.type))
 })
-/** 角色是 auto，但已启用的上游里混有外部节点。 */
-const mixedAuto = computed(() => stack.value?.role === 'auto' && ((stack.value?.mihomo.providers?.length ?? 0) > 0 || (stack.value?.mihomo.upstreams ?? []).some((upstream) => upstream.enabled !== false && !isInboundReference(upstream.type))))
+/** 角色是 auto，但已启用的上游里混有独立节点或订阅来源。 */
+const mixedAuto = computed(() => stack.value?.role === 'auto' && ((stack.value?.mihomo.providers?.length ?? 0) > 0 || (stack.value?.mihomo.provider_refs?.length ?? 0) > 0 || (stack.value?.mihomo.upstreams ?? []).some((upstream) => upstream.enabled !== false && !isInboundReference(upstream.type))))
 
 const moreOptions = [
   { key: 'clone', label: '克隆' },
@@ -355,7 +351,7 @@ async function saveMembers() {
                       <NButton size="small" type="warning" secondary style="margin-left: 8px" @click="stack.role = 'auto'">改为 auto</NButton>
                     </NAlert>
                     <NAlert v-else-if="mixedAuto" type="warning" :bordered="false">
-                      角色是 auto，但上游里混有外部节点。流量合计会计入这个 stack，经其他 stack relay 转发的部分会重复计算；建议聚合 stack 只引用其他 stack。
+                      角色是 auto，但上游里混有独立节点。流量合计会计入这个 stack，经其他 stack relay 转发的部分会重复计算；建议聚合 stack 只引用其他 stack。
                     </NAlert>
                     <NText v-if="relaysOnly" depth="3" style="font-size: 12px">
                       这个 stack 只经其他 stack 的 relay 出网，流量已在被引用的 stack 计入，多个 stack 加总时不再计入它。

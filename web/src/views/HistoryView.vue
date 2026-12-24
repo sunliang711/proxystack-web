@@ -90,7 +90,18 @@ const changeLabels: Record<string, [string, 'success' | 'error' | 'warning']> = 
   removed: ['删除', 'error'],
   modified: ['修改', 'warning'],
 }
-const kindLabels: Record<string, string> = { settings: '系统设置', user: '用户', stack: 'Stack', manual_node: '手工节点', remote_source: '远端节点源', templates: '订阅模板', safekeep: 'SafeKeep 备份' }
+const kindLabels: Record<string, string> = {
+  settings: '系统设置',
+  user: '用户',
+  stack: 'Stack',
+  remote_host: '远端主机',
+  standalone_node: '独立节点',
+  provider: '订阅来源',
+  manual_node: '手工节点',
+  remote_source: '远端节点源',
+  templates: '订阅模板',
+  safekeep: 'SafeKeep 备份',
+}
 const showExport = computed({
   get: () => exportRevision.value !== null,
   set: (value: boolean) => {

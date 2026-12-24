@@ -11,7 +11,7 @@ import CodeEditor from '../../components/CodeEditor.vue'
 type Override = Schemas['DirectOverride']
 type RawConfig = Record<string, unknown>
 
-const props = defineProps<{ stack: Schemas['Stack']; errors: FormErrors }>()
+const props = defineProps<{ stack: Schemas['Stack']; standaloneNodes?: Schemas['StandaloneNodeView'][]; errors: FormErrors }>()
 
 /** 与后端一致：协议和名称由上游与订阅规则决定，服务器专用字段和订阅内部字段在生成节点时被丢弃。 */
 const FORBIDDEN = ['type', 'name', 'dialer-proxy', 'interface-name', 'routing-mark', 'id', 'user', 'direct', 'tag', 'remark', 'region']
@@ -23,7 +23,8 @@ const canonical = (key: string) => key.replaceAll('_', '-')
 
 const overrides = computed(() => props.stack.direct_overrides ?? [])
 const directUsers = computed(() => props.stack.direct_users ?? [])
-const rawUpstreams = computed(() => props.stack.mihomo.upstreams.filter((upstream) => upstream.type === 'raw'))
+const rawUpstreams = computed(() => props.stack.mihomo.upstreams.filter((upstream) => upstream.type === 'node' || upstream.type === 'raw'))
+const standaloneMap = computed(() => new Map((props.standaloneNodes ?? []).map((item) => [item.name, (item.config ?? {}) as RawConfig])))
 const disabledUpstreams = computed(() => new Set(props.stack.mihomo.upstreams.filter((upstream) => upstream.enabled === false).map((upstream) => upstream.name)))
 const userOptions = computed(() => directUsers.value.map((name) => ({ label: name, value: name })))
 const upstreamOptions = computed(() =>
@@ -126,7 +127,8 @@ const preview = computed(() => {
   const overlay = new Map(Object.entries(parsed.value.config ?? {}).map(([key, value]) => [canonical(key), [key, value] as const]))
   const used = new Set<string>()
   const entries: (readonly [string, unknown])[] = []
-  for (const entry of Object.entries((upstream.config ?? {}) as RawConfig)) {
+  const baseConfig = (upstream.type === 'node' ? standaloneMap.value.get(upstream.node ?? '') ?? upstream.config : upstream.config) ?? {}
+  for (const entry of Object.entries(baseConfig as RawConfig)) {
     const name = canonical(entry[0])
     const replacement = overlay.get(name)
     if (!replacement) entries.push(entry)
@@ -166,7 +168,7 @@ const f = (path: string, hint?: string) => fieldState(props.errors, `${prefix.va
     <NButton size="small" :disabled="!directUsers.length || !rawUpstreams.length" @click="open(overrides.length)">添加覆盖</NButton>
   </NSpace>
   <NText depth="3" style="display: block; margin-bottom: 8px">
-    为某个直连用户在某个外部上游上单独指定字段，例如独立的 uuid 或密码。顶层字段整体替换上游中的同名字段，嵌套字段（如 ws-opts）整块替换；未覆盖的用户和字段沿用上游配置。
+    为某个直连用户在某个独立节点上游上单独指定字段，例如独立的 uuid 或密码。顶层字段整体替换上游中的同名字段，嵌套字段（如 ws-opts）整块替换；未覆盖的用户和字段沿用上游配置。
   </NText>
   <NAlert v-if="fieldState(errors, 'direct_overrides').feedback" type="error" :bordered="false" style="margin-bottom: 8px">
     {{ fieldState(errors, 'direct_overrides').feedback }}
@@ -179,8 +181,8 @@ const f = (path: string, hint?: string) => fieldState(props.errors, `${prefix.va
         <NFormItem label="用户" required v-bind="f('user', '只能选择已允许直连的用户')">
           <NSelect v-model:value="editing.user" :options="userOptions" filterable placeholder="选择直连用户" />
         </NFormItem>
-        <NFormItem label="上游" required v-bind="f('upstream', '只能选择外部节点类型的上游')">
-          <NSelect v-model:value="editing.upstream" :options="upstreamOptions" filterable placeholder="选择外部上游" />
+        <NFormItem label="上游" required v-bind="f('upstream', '只能选择独立节点类型的上游')">
+          <NSelect v-model:value="editing.upstream" :options="upstreamOptions" filterable placeholder="选择独立节点上游" />
         </NFormItem>
         <NFormItem label="覆盖字段" required v-bind="f('config')">
           <NSpace vertical style="width: 100%">

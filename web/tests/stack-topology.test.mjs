@@ -41,7 +41,7 @@ test('按类别汇总节点，箭头标出走这条路的 stack 数量', () => {
   const node = (id) => graph.nodes.find((item) => item.id === id)
   assert.equal(node('edge').subtitle, '4 个 Stack（1 个停用）')
   assert.deepEqual(node('edge').filter.stackIds, [hk.id, jp.id, direct.id, ext.id])
-  assert.deepEqual(node('upstream').lines, ['3 个外部节点'])
+  assert.deepEqual(node('upstream').lines, ['3 个独立节点'])
   assert.deepEqual(node('external').lines, ['SOCKS 1.2.3.4:1080'])
   assert.deepEqual(node('client').filter.stackIds, [hk.id, jp.id, ext.id, auto.id])
   assert.match(node('upstream').hint, /包含：hk、jp/)
@@ -84,6 +84,7 @@ test('仅使用订阅来源的 Stack 显示动态上游出口，代理组流向�
       http: { enabled: false }, rules: { final: 'AllProxy', extra: [] }, upstreams: [],
       groups: [{ name: 'AllProxy', type: 'select', proxies: [], use: ['airport'] }],
       providers: [{ name: 'airport', fetch_mode: 'direct' }],
+      provider_refs: ['airport'],
     },
   }
   const flow = stackFlow(detail, [summary])
@@ -92,12 +93,38 @@ test('仅使用订阅来源的 Stack 显示动态上游出口，代理组流向�
   assert.ok(flow.edges.some((edge) => edge.from === 'provider:airport' && edge.to === 'internet'))
 })
 
+test('全局独立节点类型 node 和 provider_refs 在详细流向与列表元信息中正确渲染', () => {
+  const s = stack('node-edge', {
+    upstreams: [{ type: 'node', name: 'up-hk', node: 'hk-standalone', protocol: 'vmess', server: '1.2.3.4:443', stack: '', inbound: '' }],
+    providers: ['airport'],
+  })
+  const meta = edgeExitMeta(s)
+  assert.equal(meta.hasRaw, true)
+  assert.equal(meta.kind, 'mixed')
+  const detail = {
+    name: s.name,
+    xray: { enabled: true, inbounds: [], outbound: { type: 'mihomo' } },
+    mihomo: {
+      enabled: true, mode: 'Rule', socks: { name: 'socks', listen: '127.0.0.1', port: 1080, auth: 'none', accounts: [] },
+      http: { enabled: false }, rules: { final: 'AllProxy', extra: [] },
+      upstreams: [{ name: 'up-hk', enabled: true, type: 'node', node: 'hk-standalone', stack: '', inbound: '' }],
+      groups: [{ name: 'AllProxy', type: 'select', proxies: ['up-hk'], use: ['airport'] }],
+      provider_refs: ['airport'],
+    },
+  }
+  const flow = stackFlow(detail, [s])
+  const upNode = flow.nodes.find((item) => item.id === 'up:up-hk')
+  assert.equal(upNode.subtitle, '独立节点')
+  assert.deepEqual(upNode.lines, ['hk-standalone'])
+  assert.equal(flow.nodes.find((item) => item.id === 'provider:airport').dim, false)
+})
+
 test('停用的上游节点不计入拓扑出口也不在详细流向中连线', () => {
   const hk = stack('hk', { upstreams: [{ ...raw('a'), enabled: true }, { ...raw('b'), enabled: false }] })
   const jp = stack('jp', { upstreams: [{ ...raw('c'), enabled: false }] })
   const topology = stackTopology([hk, jp])
   const node = (id) => topology.nodes.find((item) => item.id === id)
-  assert.deepEqual(node('upstream').lines, ['1 个外部节点'])
+  assert.deepEqual(node('upstream').lines, ['1 个独立节点'])
   assert.deepEqual(node('upstream').filter.stackIds, [hk.id])
   assert.deepEqual(node('direct').filter.stackIds, [jp.id])
 

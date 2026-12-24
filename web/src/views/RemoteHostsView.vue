@@ -531,7 +531,7 @@ const columns: DataTableColumns<RemoteHostView> = [
         <NButton type="primary" :disabled="!identity?.configured" @click="openCreate">添加远端主机</NButton>
       </template>
       <NAlert type="info" :bordered="false" style="margin-bottom: 12px">
-        每台远端主机支持托管一个 Xray 外部节点（VMess WebSocket 或 VLESS-Reality 二选一）：可通过「探测」识别已有 Xray 配置与独立客户端并一键接管；
+        每台远端主机支持托管一个 Xray 独立节点（VMess WebSocket 或 VLESS-Reality 二选一）：可通过「探测」识别已有 Xray 配置与独立客户端并一键接管；
         点「应用」时会下发带 HandlerService、StatsService 与 inbound tag 的配置，同时关闭主机旧的 xray-traffic 定时器，改由面板统一按分钟采集流量。
       </NAlert>
       <NDataTable :columns="columns" :data="hosts" :loading="loading" :scroll-x="1100" size="small">
@@ -694,7 +694,7 @@ const columns: DataTableColumns<RemoteHostView> = [
 
         <NCard size="small" title="托管用户与直连订阅">
           <NAlert type="info" :bordered="false" style="margin-bottom: 12px">
-            开启下方「加入直连订阅」后，会向所选「托管用户」下发直连该远端主机的订阅节点；虽然流量不经过本机 Stack，但面板会从远端 Xray 采集流量并<b>计入对应用户的个人用量，受限额、到期和停用联动管控</b>（与 Stack「上游 → 直连上游订阅」不同：Stack 那边只下发外部节点且<b>不统计流量</b>）。
+            开启下方「加入直连订阅」后，会向所选「托管用户」下发直连该远端主机的订阅节点；虽然流量不经过本机 Stack，但面板会从远端 Xray 采集流量并<b>计入对应用户的个人用量，受限额、到期和停用联动管控</b>（与 Stack「上游 → 直连上游订阅」不同：Stack 那边只下发独立节点且<b>不统计流量</b>）。
             若该远端主机仅用于给本机 Stack 做中转上游且已有「独立客户端」可用，可保持关闭直连订阅，无需添加托管用户。
           </NAlert>
           <NFormItem label="托管用户" v-bind="f('users', '与 Stack 共用同一套面板用户及流量停用策略')">

@@ -94,7 +94,7 @@ export function edgeExitMeta(stack: Pick<Summary, 'role' | 'outbound' | 'upstrea
       .filter((host): host is string => !!host),
   )]
   const hasRemoteHost = activeUpstreams.some((upstream) => upstream.type === 'remote-host')
-  const hasRaw = activeUpstreams.some((upstream) => upstream.type === 'raw')
+  const hasRaw = activeUpstreams.some((upstream) => upstream.type === 'node' || upstream.type === 'raw')
   const hasProvider = (stack.providers?.length ?? 0) > 0
   const hasInboundRef = activeUpstreams.some((upstream) => isInboundReference(upstream.type))
 
@@ -150,7 +150,7 @@ export function stackTopology(stacks: Summary[]): FlowGraph {
     if (!viaMihomo(stack)) return []
     const exits: Exit[] = []
     if (stack.upstreams.some((upstream) => upstream.enabled !== false && upstream.type === 'remote-host')) exits.push('remote-host')
-    if (stack.upstreams.some((upstream) => upstream.enabled !== false && upstream.type === 'raw') || stack.providers?.length) exits.push('upstream')
+    if (stack.upstreams.some((upstream) => upstream.enabled !== false && (upstream.type === 'node' || upstream.type === 'raw')) || stack.providers?.length) exits.push('upstream')
     if (exits.length) return exits
     // 没有任何上游时代理组里只剩 DIRECT。
     return referenced(stack).length ? [] : ['direct']
@@ -216,9 +216,9 @@ export function stackTopology(stacks: Summary[]): FlowGraph {
     {
       id: 'upstream', title: '上游节点', tone: 'upstream', label: '经上游节点出口',
       lines: (members) => {
-        const external = members.reduce((sum, stack) => sum + stack.upstreams.filter((upstream) => upstream.enabled !== false && upstream.type === 'raw').length, 0)
+        const external = members.reduce((sum, stack) => sum + stack.upstreams.filter((upstream) => upstream.enabled !== false && (upstream.type === 'node' || upstream.type === 'raw')).length, 0)
         const providers = members.reduce((sum, stack) => sum + (stack.providers?.length ?? 0), 0)
-        return [external ? `${external} 个外部节点` : '', providers ? `${providers} 个订阅来源（动态节点）` : ''].filter(Boolean)
+        return [external ? `${external} 个独立节点` : '', providers ? `${providers} 个订阅来源（动态节点）` : ''].filter(Boolean)
       },
     },
     {
@@ -441,6 +441,19 @@ export function stackFlow(stack: Stack, summaries: Summary[]): FlowGraph {
         hint: disabled ? '该上游已停用，不会写入 Mihomo 配置' : unused ? '没有被代理组或规则引用，流量不会经过它' : undefined,
       })
       if (!disabled) edges.push({ from: id, to: 'internet' })
+    } else if (upstream.type === 'node') {
+      nodes.push({
+        id,
+        column: upstreamColumn,
+        title: upstream.name,
+        badge: disabled ? '已停用' : undefined,
+        subtitle: '独立节点',
+        lines: upstream.node ? [upstream.node] : [],
+        tone: 'upstream',
+        dim: unused,
+        hint: disabled ? '该上游已停用，不会写入 Mihomo 配置' : unused ? '没有被代理组或规则引用，流量不会经过它' : undefined,
+      })
+      if (!disabled) edges.push({ from: id, to: 'internet' })
     } else {
       const config = (upstream.config ?? {}) as Record<string, unknown>
       nodes.push({
@@ -448,7 +461,7 @@ export function stackFlow(stack: Stack, summaries: Summary[]): FlowGraph {
         column: upstreamColumn,
         title: upstream.name,
         badge: disabled ? '已停用' : undefined,
-        subtitle: `外部节点 · ${config.type ?? '?'}`,
+        subtitle: `独立节点 · ${config.type ?? '?'}`,
         lines: [`${config.server ?? ''}:${config.port ?? ''}`],
         tone: 'upstream',
         dim: unused,
@@ -457,10 +470,11 @@ export function stackFlow(stack: Stack, summaries: Summary[]): FlowGraph {
       if (!disabled) edges.push({ from: id, to: 'internet' })
     }
   }
-  for (const provider of mihomo.providers ?? []) {
-    const id = `provider:${provider.name}`
-    const unused = !usedProviders.has(provider.name)
-    nodes.push({ id, column: upstreamColumn, title: provider.name, subtitle: '订阅来源 · 动态节点', tone: 'upstream', dim: unused, hint: unused ? '没有被代理组引用，流量不会经过它' : '节点清单随订阅更新，流量通过代理组选择的节点出站' })
+  const providerNames = [...new Set([...(mihomo.provider_refs ?? []), ...(mihomo.providers ?? []).map((provider) => provider.name)])]
+  for (const name of providerNames) {
+    const id = `provider:${name}`
+    const unused = !usedProviders.has(name)
+    nodes.push({ id, column: upstreamColumn, title: name, subtitle: '订阅来源 · 动态节点', tone: 'upstream', dim: unused, hint: unused ? '没有被代理组引用，流量不会经过它' : '节点清单随订阅更新，流量通过代理组选择的节点出站' })
     edges.push({ from: id, to: 'internet', label: '订阅节点出口' })
   }
   for (const builtin of ['DIRECT', 'REJECT']) {

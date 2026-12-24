@@ -189,7 +189,8 @@ test('旧 SOCKS5 引用普通编辑保留类型，切换协议时升级为通用
   state.open(0)
   state.editing.value.draft.user = 'alice'
   state.editing.value.draft.profile = 'mobile'
-  state.upstreamType.value = 'raw'
+  state.upstreamType.value = 'node'
+  state.editing.value.draft.node = 'node-a'
   state.confirm()
   assert.equal(stack.mihomo.upstreams[0].stack, '')
   assert.equal(stack.mihomo.upstreams[0].inbound, '')

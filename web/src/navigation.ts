@@ -5,6 +5,7 @@ import {
   CloudOutline,
   CubeOutline,
   DocumentTextOutline,
+  GitBranchOutline,
   GitNetworkOutline,
   GridOutline,
   InformationCircleOutline,
@@ -42,6 +43,7 @@ export const navGroups: { key: string; label: string; items: NavItem[] }[] = [
     items: [
       { name: 'stacks', label: 'Stack', icon: LayersOutline },
       { name: 'remote-hosts', label: '远端主机', icon: CloudOutline },
+      { name: 'upstream-nodes', label: '独立与订阅节点', icon: GitBranchOutline },
       { name: 'users', label: '用户', icon: PeopleOutline },
     ],
   },
@@ -81,6 +83,8 @@ export const navGroups: { key: string; label: string; items: NavItem[] }[] = [
 export const extraDestinations: { key: string; label: string; group: string; keywords?: string[]; to: RouteLocationRaw }[] = [
   { key: 'traffic/ranking', label: '用量排行', group: '流量明细', keywords: ['排行', 'top'], to: { name: 'traffic', query: { tab: 'ranking' } } },
   { key: 'traffic/access', label: '访问域名', group: '流量明细', keywords: ['域名', '网站', '访问记录', 'url', 'domain'], to: { name: 'traffic', query: { tab: 'access' } } },
+  { key: 'upstream-nodes/standalone', label: '独立节点', group: '独立与订阅节点', keywords: ['外部节点', '节点池', 'upstream'], to: { name: 'upstream-nodes' } },
+  { key: 'upstream-nodes/providers', label: '订阅来源', group: '独立与订阅节点', keywords: ['订阅', 'airport', 'provider'], to: { name: 'upstream-nodes', query: { tab: 'providers' } } },
   { key: 'extra-nodes/manual', label: '手工节点', group: '额外节点', to: { name: 'extra-nodes' } },
   { key: 'extra-nodes/remote', label: '远端节点源', group: '额外节点', keywords: ['同步', '拉取'], to: { name: 'extra-nodes', query: { tab: 'remote' } } },
   { key: 'records/audit', label: '审计日志', group: '日志与历史', keywords: ['操作记录', 'audit'], to: { name: 'records', query: { tab: 'audit' } } },

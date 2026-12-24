@@ -1,26 +1,63 @@
 <script setup lang="ts">
-import { computed, h, ref, watch } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import YAML from 'yaml'
 import {
-  NAlert, NButton, NCard, NCascader, NCollapse, NCollapseItem, NDataTable, NDrawer, NDrawerContent, NForm, NFormItem, NInput, NInputNumber,
-  NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSpace, NSwitch, NTabPane, NTabs, NTag, NText, useMessage,
+  NAlert, NButton, NCard, NCascader, NCollapse, NCollapseItem, NDataTable, NDrawer, NDrawerContent, NForm, NFormItem, NInput,
+  NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSpace, NSwitch, NTag, NText, useMessage,
   type DataTableColumns,
 } from 'naive-ui'
 import { api, fieldState, hasErrorsUnder, problemMessage, type FormErrors, type Schemas } from '../../api/client'
-import CodeEditor from '../../components/CodeEditor.vue'
 import DirectOverrides from './DirectOverrides.vue'
 import EntityLink from '../../components/EntityLink.vue'
 import RemoteHostUpstreamSelect from '../../components/RemoteHostUpstreamSelect.vue'
 import UserMultiPicker from '../../components/UserMultiPicker.vue'
-import { ssMethods } from '../../util/options'
 import { isInboundReference } from '../../util/flow'
 
 type Upstream = Schemas['Upstream']
+type StandaloneNodeView = Schemas['StandaloneNodeView']
+type GlobalProviderView = Schemas['GlobalProviderView']
 type RawConfig = Record<string, unknown>
 
 const props = defineProps<{ stack: Schemas['Stack']; summaries: Schemas['StackSummary'][]; users: Schemas['User'][]; errors: FormErrors }>()
 const message = useMessage()
+
+const standaloneNodes = ref<StandaloneNodeView[]>([])
+const standaloneNodesLoaded = ref(false)
+const globalProviders = ref<GlobalProviderView[]>([])
+
+async function loadRefs() {
+  try {
+    const [nodesRes, providersRes] = await Promise.all([
+      api.GET('/api/standalone-nodes'),
+      api.GET('/api/providers'),
+    ])
+    if (nodesRes.data) {
+      standaloneNodes.value = nodesRes.data
+      standaloneNodesLoaded.value = true
+    }
+    if (providersRes.data) globalProviders.value = providersRes.data
+  } catch {
+    // 加载失败时保留已有列表，不阻断编辑。
+  }
+}
+
+onMounted(() => {
+  void loadRefs()
+})
+
+const standaloneNodesMap = computed(() => new Map(standaloneNodes.value.map((item) => [item.name, item])))
+const standaloneNodeOptions = computed(() =>
+  standaloneNodes.value.map((item) => {
+    const cfg = (item.config ?? {}) as RawConfig
+    const endpoint = [cfg.type, cfg.server ? `${cfg.server}:${cfg.port ?? ''}` : ''].filter(Boolean).join(' · ')
+    return {
+      label: endpoint ? `${item.name}（${endpoint}）` : item.name,
+      value: item.name,
+    }
+  }),
+)
+
+const isStandaloneType = (type: Upstream['type'] | undefined) => type === 'node' || type === 'raw'
 
 const directUsers = computed({
   get: () => props.stack.direct_users ?? [],
@@ -38,13 +75,21 @@ function dropOverrides(match: (override: Schemas['DirectOverride']) => boolean):
   if (kept.length !== before.length) props.stack.direct_overrides = kept
   return before.length - kept.length
 }
+
 const directSuffix = computed({
   get: () => props.stack.direct_suffix ?? ' [DRT]',
   set: (value: string) => { props.stack.direct_suffix = value },
 })
 const directNameExample = computed(() => `${props.stack.name} vmess${directSourceCount.value > 1 ? ' · 上游名' : ''}${directSuffix.value || ' [DRT]'}`)
-const externalCount = computed(() => props.stack.mihomo.upstreams.filter((upstream) => upstream.enabled !== false && upstream.type === 'raw').length)
-const providerDirectCount = computed(() => (props.stack.mihomo.providers ?? []).reduce((sum, provider) => sum + (provider.direct_nodes?.length ?? 0), 0))
+const externalCount = computed(() => props.stack.mihomo.upstreams.filter((upstream) => upstream.enabled !== false && isStandaloneType(upstream.type)).length)
+const providerDirectCount = computed(() => {
+  const refs = props.stack.mihomo.provider_refs ?? []
+  if (refs.length && globalProviders.value.length) {
+    const byName = new Map(globalProviders.value.map((item) => [item.name, item]))
+    return refs.reduce((sum, name) => sum + (byName.get(name)?.direct_nodes?.length ?? 0), 0)
+  }
+  return (props.stack.mihomo.providers ?? []).reduce((sum, provider) => sum + (provider.direct_nodes?.length ?? 0), 0)
+})
 const directSourceCount = computed(() => externalCount.value + providerDirectCount.value)
 
 // 直连订阅默认折叠，出现校验错误时自动展开，切换 Stack 时恢复折叠。
@@ -58,7 +103,9 @@ watch(() => props.errors, () => {
   if (directHasErrors.value && !directExpanded.value.includes('direct')) directExpanded.value = ['direct']
 })
 watch(() => props.stack.id, () => {
+  editing.value = null
   directExpanded.value = directHasErrors.value ? ['direct'] : []
+  void loadRefs()
 })
 const directSummary = computed(() => {
   const parts = [directUsers.value.length ? `已授权 ${directUsers.value.length} 人` : '未启用']
@@ -67,14 +114,17 @@ const directSummary = computed(() => {
   return parts.join(' · ')
 })
 
-const editing = ref<{ index: number; draft: Upstream; config: RawConfig } | null>(null)
-const yamlText = ref('')
-const yamlError = ref('')
-const editorTab = ref<'form' | 'yaml'>('form')
+const editing = ref<{ index: number; draft: Upstream } | null>(null)
 const convertingIndex = ref<number | null>(null)
 const convertingDraft = ref(false)
 
 const rows = computed(() => props.stack.mihomo.upstreams.map((upstream, index) => ({ ...upstream, _index: index })))
+
+function nodeEndpoint(row: Upstream): string {
+  const config = ((row.type === 'node' ? standaloneNodesMap.value.get(row.node ?? '')?.config : row.config) ?? {}) as RawConfig
+  if (!config.type && !config.server) return ''
+  return `${config.type ?? '?'} ${config.server ?? ''}:${config.port ?? ''}`
+}
 
 const columns = computed<DataTableColumns<Upstream & { _index: number }>>(() => [
   {
@@ -87,7 +137,7 @@ const columns = computed<DataTableColumns<Upstream & { _index: number }>>(() => 
         hasErrorsUnder(props.errors, `mihomo.upstreams[${row._index}]`) ? h(NTag, { size: 'small', type: 'error' }, () => '有错误') : null,
       ]),
   },
-  { title: '类型', key: 'type', render: (row) => (row.type === 'raw' ? '外部节点' : row.type === 'remote-host' ? '远端主机' : '引用 stack 入站') },
+  { title: '类型', key: 'type', render: (row) => (isStandaloneType(row.type) ? '独立节点' : row.type === 'remote-host' ? '远端主机' : '引用 stack 入站') },
   {
     title: '目标',
     key: 'target',
@@ -104,8 +154,14 @@ const columns = computed<DataTableColumns<Upstream & { _index: number }>>(() => 
         h(EntityLink, { kind: 'stack', name: row.stack, label: `${row.stack}.${row.inbound}`, tab: 'inbounds', target: '_blank', rel: 'noopener' }),
         row.user ? h(NText, { depth: 3 }, () => `${row.user} / ${row.profile || 'default'}`) : null,
       ])
-      const config = (row.config ?? {}) as RawConfig
-      return `${config.type ?? '?'} ${config.server ?? ''}:${config.port ?? ''}`
+      const endpoint = nodeEndpoint(row)
+      if (row.type === 'node') {
+        return h(NSpace, { vertical: true, size: 2 }, () => [
+          h(NText, { strong: true }, () => row.node || '—'),
+          endpoint ? h(NText, { depth: 3 }, () => endpoint) : null,
+        ])
+      }
+      return endpoint || '—'
     },
   },
   {
@@ -131,8 +187,8 @@ const columns = computed<DataTableColumns<Upstream & { _index: number }>>(() => 
             size: 'small',
             loading: convertingIndex.value === row._index,
             disabled: convertingIndex.value !== null && convertingIndex.value !== row._index,
-            onClick: () => convertRowToRaw(row._index),
-          }, () => '转为外部节点')
+            onClick: () => convertRowToNode(row._index),
+          }, () => '转为独立节点')
           : null,
         h(NButton, { size: 'small', onClick: () => open(row._index) }, () => '编辑'),
         h(NPopconfirm, { onPositiveClick: () => remove(row._index) }, {
@@ -162,21 +218,22 @@ function open(index: number) {
   const source: Upstream =
     index < props.stack.mihomo.upstreams.length
       ? props.stack.mihomo.upstreams[index]
-      : { name: '', enabled: true, type: 'raw', stack: '', inbound: '', config: { type: 'vmess', server: '', port: 443, uuid: '', network: 'ws', tls: true } }
+      : { name: '', enabled: true, type: 'node', node: standaloneNodes.value[0]?.name ?? '', stack: '', inbound: '' }
   const draft: Upstream = JSON.parse(JSON.stringify(source))
   draft.enabled = draft.enabled !== false
-  editing.value = { index, draft, config: (draft.config ?? {}) as RawConfig }
+  if (draft.type === 'raw') {
+    draft.type = 'node'
+    draft.node = draft.node || draft.name || ''
+  }
+  editing.value = { index, draft }
   syncReferenceUser()
-  yamlText.value = YAML.stringify(editing.value.config)
-  yamlError.value = ''
-  // 表单不支持的协议直接打开 YAML。
-  editorTab.value = protocol.value === 'other' ? 'yaml' : 'form'
 }
 
-/** 清空非外部节点字段并写入外部节点配置。 */
-function applyRawConfig(target: Upstream, config: RawConfig) {
-  target.type = 'raw'
-  target.config = config
+/** 清空非独立节点字段并写入全局独立节点引用。 */
+function applyStandaloneRef(target: Upstream, nodeName: string) {
+  target.type = 'node'
+  target.node = nodeName
+  target.config = null
   target.stack = ''
   target.inbound = ''
   target.remote_host = ''
@@ -185,64 +242,77 @@ function applyRawConfig(target: Upstream, config: RawConfig) {
   target.profile = ''
 }
 
-/** 请求后端将远端主机上游解析为等效的外部节点配置。 */
-async function resolveRemoteHostConfig(upstream: Pick<Upstream, 'remote_host' | 'user' | 'profile' | 'remote_client'>): Promise<RawConfig | null> {
-  const { data, error } = await api.POST('/api/remote-hosts/resolve-upstream', {
+function upsertStandaloneNode(node: StandaloneNodeView) {
+  const index = standaloneNodes.value.findIndex((item) => item.id === node.id || item.name === node.name)
+  if (index >= 0) standaloneNodes.value[index] = node
+  else standaloneNodes.value.push(node)
+}
+
+/** 请求后端将远端主机上游固化为全局独立节点并返回节点引用。 */
+async function promoteRemoteHostUpstream(upstream: Pick<Upstream, 'name' | 'remote_host' | 'user' | 'profile' | 'remote_client'>): Promise<StandaloneNodeView | null> {
+  const { data, error } = await api.POST('/api/remote-hosts/promote-upstream', {
     body: {
+      name_hint: upstream.name || undefined,
       remote_host: upstream.remote_host ?? '',
       user: upstream.user || undefined,
       profile: upstream.profile || undefined,
       remote_client: upstream.remote_client || undefined,
     },
   })
-  if (error || !data?.config) {
-    message.error(problemMessage(error, '转为外部节点失败'))
+  if (error || !data) {
+    message.error(problemMessage(error, '转为独立节点失败'))
     return null
   }
-  return data.config as RawConfig
+  upsertStandaloneNode(data)
+  return data
 }
 
-async function convertRowToRaw(index: number) {
+async function convertRowToNode(index: number) {
   const upstream = props.stack.mihomo.upstreams[index]
   if (!upstream || upstream.type !== 'remote-host') return
   convertingIndex.value = index
-  const config = await resolveRemoteHostConfig(upstream)
+  const promoted = await promoteRemoteHostUpstream(upstream)
   convertingIndex.value = null
-  if (!config) return
-  applyRawConfig(upstream, config)
-  message.success('已转为外部节点，保存后生效')
+  if (!promoted) return
+  applyStandaloneRef(upstream, promoted.name)
+  message.success(`已转为独立节点「${promoted.name}」，保存后生效`)
 }
 
-async function convertDraftToRaw() {
+async function convertDraftToNode() {
   if (!editing.value || editing.value.draft.type !== 'remote-host' || referenceMissing.value) return
   convertingDraft.value = true
-  const config = await resolveRemoteHostConfig(editing.value.draft)
+  const promoted = await promoteRemoteHostUpstream(editing.value.draft)
   convertingDraft.value = false
-  if (!config || !editing.value) return
-  editing.value.config = config
-  applyRawConfig(editing.value.draft, config)
-  yamlText.value = YAML.stringify(config)
-  yamlError.value = ''
-  editorTab.value = protocol.value === 'other' ? 'yaml' : 'form'
-  message.success('已转为外部节点，暂存并保存后生效')
+  if (!promoted || !editing.value) return
+  applyStandaloneRef(editing.value.draft, promoted.name)
+  if (!editing.value.draft.name) editing.value.draft.name = promoted.name
+  message.success(`已转为独立节点「${promoted.name}」，暂存并保存后生效`)
 }
 
-/** Stage the selected connection and discard fields from the other type. */
+function selectStandaloneNode(value: string | null) {
+  if (!editing.value) return
+  editing.value.draft.node = value ?? ''
+  if (value && !editing.value.draft.name) editing.value.draft.name = value
+}
+
+/** Stage the selected connection and discard fields from other upstream types. */
 function confirm() {
   if (!editing.value || referenceMissing.value) return
-  const { index, draft, config } = editing.value
-  draft.config = draft.type === 'raw' ? config : null
-  if (draft.type === 'raw') {
-    applyRawConfig(draft, config)
+  const { index, draft } = editing.value
+  draft.config = null
+  if (draft.type === 'node') {
+    applyStandaloneRef(draft, (draft.node ?? '').trim())
+  } else {
+    draft.node = ''
   }
   if (index < props.stack.mihomo.upstreams.length) {
     const oldName = props.stack.mihomo.upstreams[index].name
     props.stack.mihomo.upstreams[index] = draft
     if (oldName && oldName !== draft.name) renameTarget(oldName, draft.name)
-    // 改成引用其他 stack 入站的上游不再生成直连节点，其覆盖一并删除。
-    if (draft.type !== 'raw') {
+    // 改成引用其他 stack 入站或远端主机的上游不再生成直连节点，其覆盖一并删除。
+    if (!isStandaloneType(draft.type)) {
       const dropped = dropOverrides((override) => override.upstream === oldName || override.upstream === draft.name)
-      if (dropped) message.warning(`该上游不再是外部节点，已移除 ${dropped} 条直连覆盖，保存后生效`)
+      if (dropped) message.warning(`该上游不再是独立节点，已移除 ${dropped} 条直连覆盖，保存后生效`)
     }
   } else {
     props.stack.mihomo.upstreams.push(draft)
@@ -294,57 +364,6 @@ function renameTarget(oldName: string, newName: string) {
   for (const rule of rules.extra) if (rule.target === oldName) rule.target = newName
 }
 
-// 结构化字段与 YAML 文本双向同步：表单改动时重写 YAML，YAML 改动且可解析时替换配置对象。
-watch(
-  () => editing.value?.config,
-  (config) => {
-    if (config && editorTab.value === 'form') yamlText.value = YAML.stringify(config)
-  },
-  { deep: true },
-)
-watch(yamlText, (text) => {
-  if (!editing.value || editorTab.value !== 'yaml') return
-  try {
-    const parsed = YAML.parse(text)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      yamlError.value = '必须是映射'
-      return
-    }
-    editing.value.config = parsed as RawConfig
-    yamlError.value = ''
-  } catch (error) {
-    yamlError.value = (error as Error).message
-  }
-})
-
-const protocols = ['vmess', 'shadowsocks', 'socks5', 'http']
-const protocolOf = (config: RawConfig | undefined) => {
-  const type = String(config?.type ?? '')
-  return protocols.includes(type) ? type : 'other'
-}
-/**
- * 节点协议由 config.type 决定。表单只支持 protocols 中的协议；选择「其他」时保留 server 和 port、清空 type，
- * 切到 YAML 由用户填写，type 不是表单支持的协议期间表单页保持禁用；改回表单支持的协议时回到表单页。
- */
-const protocol = computed({
-  get: () => protocolOf(editing.value?.config),
-  set: (value: string) => {
-    const current = editing.value
-    if (!current) return
-    if (value === 'other') {
-      if (protocolOf(current.config) === 'other') return
-      const { server, port } = current.config
-      editorTab.value = 'yaml'
-      current.config = { type: '', ...(server !== undefined ? { server } : {}), ...(port !== undefined ? { port } : {}) }
-      yamlText.value = YAML.stringify(current.config)
-      yamlError.value = ''
-      return
-    }
-    const wasOther = protocolOf(current.config) === 'other'
-    current.config.type = value
-    if (wasOther) editorTab.value = 'form'
-  },
-})
 /** 上游名与本 stack 其他上游或代理组重名时不能暂存，避免改名同步把引用并到另一个目标上。 */
 const nameConflict = computed(() => {
   const current = editing.value
@@ -353,71 +372,47 @@ const nameConflict = computed(() => {
   return props.stack.mihomo.upstreams.some((upstream, index) => index !== current.index && upstream.name === name) ||
     props.stack.mihomo.groups.some((group) => group.name === name)
 })
-/** 外部节点必须填写协议类型。 */
-const typeMissing = computed(() => editing.value?.draft.type === 'raw' && !String(editing.value.config.type ?? '').trim())
 
-function field<T>(key: string) {
-  return computed<T | null>({
-    get: () => (editing.value?.config[key] ?? null) as T | null,
-    set: (value) => {
-      if (!editing.value) return
-      if (value === null || value === '') {
-        delete editing.value.config[key]
-      } else {
-        editing.value.config[key] = value
-      }
-    },
-  })
-}
-const server = field<string>('server')
-const port = field<number>('port')
-const uuid = field<string>('uuid')
-const network = field<string>('network')
-const cipher = field<string>('cipher')
-const password = field<string>('password')
-const username = field<string>('username')
-const tls = field<boolean>('tls')
-const skipCert = field<boolean>('skip-cert-verify')
-const servername = field<string>('servername')
-const udp = field<boolean>('udp')
+const selectedNode = computed(() => {
+  const draft = editing.value?.draft
+  if (!draft || draft.type !== 'node' || !draft.node) return null
+  return standaloneNodesMap.value.get(draft.node) ?? null
+})
 
-function nested(parent: string, key: string) {
-  return computed<string>({
-    get: () => {
-      const value = editing.value?.config[parent] as Record<string, unknown> | undefined
-      return String(value?.[key] ?? '')
-    },
-    set: (next) => {
-      if (!editing.value) return
-      const current = { ...((editing.value.config[parent] as Record<string, unknown>) ?? {}) }
-      if (next) current[key] = next
-      else delete current[key]
-      if (Object.keys(current).length) editing.value.config[parent] = current
-      else delete editing.value.config[parent]
-    },
-  })
-}
-const wsPath = nested('ws-opts', 'path')
-const grpcService = nested('grpc-opts', 'grpc-service-name')
+const selectedNodeSummary = computed(() => {
+  const cfg = (selectedNode.value?.config ?? {}) as RawConfig
+  if (!cfg.type && !cfg.server) return ''
+  return `${cfg.type ?? '?'} ${cfg.server ?? ''}:${cfg.port ?? ''}`
+})
 
 const referenceProtocols = ['socks5', 'http', 'vmess', 'vless', 'shadowsocks']
 const upstreamType = computed({
   get: () => {
     const type = editing.value?.draft.type
-    if (type === 'raw') return 'raw'
+    if (type === 'node' || type === 'raw') return 'node'
     if (type === 'remote-host') return 'remote-host'
     return 'xray-inbound'
   },
   set: (value: Upstream['type']) => {
     if (!editing.value) return
     editing.value.draft.type = value
+    if (value !== 'node') {
+      editing.value.draft.node = ''
+    }
     if (value !== 'remote-host') {
       editing.value.draft.remote_host = ''
       editing.value.draft.remote_client = ''
     }
-    if (value === 'remote-host') {
+    if (value === 'remote-host' || value === 'node') {
       editing.value.draft.stack = ''
       editing.value.draft.inbound = ''
+      if (value === 'node') {
+        editing.value.draft.user = ''
+        editing.value.draft.profile = ''
+        if (!editing.value.draft.node && standaloneNodes.value.length) {
+          editing.value.draft.node = standaloneNodes.value[0].name
+        }
+      }
     }
   },
 })
@@ -473,6 +468,9 @@ const referenceUser = computed({
 const referenceMissing = computed(() => {
   const draft = editing.value?.draft
   if (!draft) return false
+  if (draft.type === 'node') {
+    return !draft.node?.trim()
+  }
   if (draft.type === 'remote-host') {
     return !draft.remote_host || (!draft.user && !draft.remote_client)
   }
@@ -530,15 +528,15 @@ const f = (path: string, hint?: string) => fieldState(props.errors, `${prefix.va
         </NForm>
         <NText depth="3">命名示例：<NText code style="white-space: pre-wrap">{{ directNameExample }}</NText></NText>
         <NText depth="3" style="display: block; margin-top: 8px">
-          保留原订阅节点，为授权用户额外提供 {{ externalCount }} 个外部节点{{ providerDirectCount ? `和 ${providerDirectCount} 个订阅勾选节点` : '' }}的直连节点，名称追加上述后缀；多个直连节点会同时标注上游名或订阅节点名。
-          仅作用于「外部节点」和订阅勾选节点，不包含「引用其他 Stack 入站」和「远端主机节点」。保存后即可预览，发布订阅包后下发，无需应用运行配置。
+          保留原订阅节点，为授权用户额外提供 {{ externalCount }} 个独立节点{{ providerDirectCount ? `和 ${providerDirectCount} 个订阅勾选节点` : '' }}的直连节点，名称追加上述后缀；多个直连节点会同时标注上游名或订阅节点名。
+          仅作用于「独立节点」和订阅勾选节点，不包含「引用其他 Stack 入站」和「远端主机节点」。保存后即可预览，发布订阅包后下发，无需应用运行配置。
           各订阅格式沿用现有协议转换能力，Surge 不支持的节点会被跳过。
         </NText>
         <NAlert type="info" :show-icon="false" style="margin-top: 12px">
-          此处直连会向授权用户下发外部上游凭据，流量不经过本机，<b>无法计入流量统计或由本机限额阻断</b>（取消授权并发布后停止下发，已下载配置需在上游更换凭据才能失效）。
+          此处直连会向授权用户下发独立节点凭据，流量不经过本机，<b>无法计入流量统计或由本机限额阻断</b>（取消授权并发布后停止下发，已下载配置需在上游更换凭据才能失效）。
           如需给用户下发<b>远端主机</b>的直连节点并<b>统计远端流量、参与用户限额与停用联动</b>，请前往「<RouterLink :to="{ name: 'remote-hosts' }">远端主机</RouterLink> → 编辑 → 托管用户与直连订阅」中配置。
         </NAlert>
-        <DirectOverrides :stack="stack" :errors="errors" />
+        <DirectOverrides :stack="stack" :standalone-nodes="standaloneNodes" :errors="errors" />
       </NCollapseItem>
     </NCollapse>
   </NCard>
@@ -554,7 +552,7 @@ const f = (path: string, hint?: string) => fieldState(props.errors, `${prefix.va
         </NFormItem>
         <NFormItem label="type" v-bind="f('type')">
           <NRadioGroup v-model:value="upstreamType">
-            <NRadioButton value="raw">外部节点</NRadioButton>
+            <NRadioButton value="node">独立节点</NRadioButton>
             <NRadioButton value="xray-inbound">引用其他 stack 入站</NRadioButton>
             <NRadioButton value="remote-host">远端主机节点</NRadioButton>
           </NRadioGroup>
@@ -574,12 +572,12 @@ const f = (path: string, hint?: string) => fieldState(props.errors, `${prefix.va
               @update:remote-client="(v: string) => { if (editing) editing.draft.remote_client = v }"
             />
           </NFormItem>
-          <NFormItem label="转为外部节点">
+          <NFormItem label="转为独立节点">
             <NSpace vertical :size="4">
-              <NButton size="small" :loading="convertingDraft" :disabled="referenceMissing" @click="convertDraftToRaw">
-                一键转为外部节点
+              <NButton size="small" :loading="convertingDraft" :disabled="referenceMissing" @click="convertDraftToNode">
+                一键转为独立节点
               </NButton>
-              <NText depth="3" style="font-size: 12px">将当前远端主机与凭据展开为静态外部节点配置，转换后与远端主机不再关联。</NText>
+              <NText depth="3" style="font-size: 12px">将当前远端主机与凭据沉淀到「独立节点」并改为引用，转换后与远端主机不再关联。</NText>
             </NSpace>
           </NFormItem>
         </template>
@@ -599,56 +597,42 @@ const f = (path: string, hint?: string) => fieldState(props.errors, `${prefix.va
           </NFormItem>
         </template>
         <template v-else>
-          <NFormItem label="节点协议">
-            <NSelect v-model:value="protocol" :options="[...protocols.map((p) => ({ label: p, value: p })), { label: '其他（只能编辑 YAML）', value: 'other' }]" />
-          </NFormItem>
-          <NTabs v-model:value="editorTab" type="segment" size="small" class="accent-segment" style="margin-bottom: 12px">
-            <NTabPane name="form" tab="表单" :disabled="protocol === 'other'">
-              <NFormItem label="server" v-bind="f('config')"><NInput v-model:value="server" /></NFormItem>
-              <NFormItem label="port"><NInputNumber v-model:value="port" :min="1" :max="65535" /></NFormItem>
-              <template v-if="protocol === 'vmess'">
-                <NFormItem label="uuid"><NInput v-model:value="uuid" /></NFormItem>
-                <NFormItem label="network">
-                  <NSelect v-model:value="network" :options="['tcp', 'ws', 'grpc', 'h2', 'http'].map((v) => ({ label: v, value: v }))" />
-                </NFormItem>
-                <NFormItem v-if="network === 'ws'" label="ws path"><NInput v-model:value="wsPath" /></NFormItem>
-                <NFormItem v-if="network === 'grpc'" label="grpc service"><NInput v-model:value="grpcService" /></NFormItem>
-              </template>
-              <template v-if="protocol === 'shadowsocks'">
-                <NFormItem label="cipher"><NSelect v-model:value="cipher" :options="ssMethods" filterable tag /></NFormItem>
-                <NFormItem label="password"><NInput v-model:value="password" type="password" show-password-on="click" /></NFormItem>
-              </template>
-              <template v-if="protocol === 'socks5' || protocol === 'http'">
-                <NFormItem label="username"><NInput v-model:value="username" /></NFormItem>
-                <NFormItem label="password"><NInput v-model:value="password" type="password" show-password-on="click" /></NFormItem>
-              </template>
-              <template v-if="protocol !== 'shadowsocks'">
-                <NFormItem label="tls"><NSwitch :value="!!tls" @update:value="(v) => (tls = v || null)" /></NFormItem>
-                <NFormItem v-if="tls" label="servername"><NInput v-model:value="servername" /></NFormItem>
-                <NFormItem v-if="tls" label="skip-cert-verify"><NSwitch :value="!!skipCert" @update:value="(v) => (skipCert = v || null)" /></NFormItem>
-              </template>
-              <NFormItem label="udp"><NSwitch :value="!!udp" @update:value="(v) => (udp = v || null)" /></NFormItem>
-            </NTabPane>
-            <NTabPane name="yaml" tab="YAML">
-              <NAlert v-if="protocol === 'other'" :type="typeMissing ? 'warning' : 'info'" :bordered="false" style="margin-bottom: 8px">
-                在 type 中填写 mihomo 支持的代理类型，例如 vless、trojan、hysteria2、tuic，其余字段按 mihomo 的代理配置格式填写，不需要写 name。type 改为表单支持的协议后可以切回表单。
+          <NFormItem label="独立节点" required v-bind="f('node', '在「独立与订阅节点 → 独立节点」集中管理；同一个独立节点可被多个 Stack 引用')">
+            <NSpace vertical style="width: 100%">
+              <NSelect
+                :value="editing.draft.node || null"
+                :options="standaloneNodeOptions"
+                filterable
+                clearable
+                placeholder="选择全局独立节点"
+                @update:value="selectStandaloneNode"
+              />
+              <NSpace align="center" :size="12">
+                <RouterLink :to="{ name: 'upstream-nodes', query: { tab: 'standalone' } }" target="_blank" rel="noopener">
+                  管理或新建独立节点 ↗
+                </RouterLink>
+                <NButton size="tiny" quaternary @click="loadRefs">刷新节点列表</NButton>
+              </NSpace>
+              <NText v-if="selectedNodeSummary" depth="3" style="font-size: 12px">{{ selectedNodeSummary }}</NText>
+              <NAlert v-else-if="standaloneNodesLoaded && editing.draft.node" type="warning" :bordered="false">
+                全局独立节点中未找到「{{ editing.draft.node }}」，请先在「独立节点」页面创建，或改选其他节点。
               </NAlert>
-              <CodeEditor v-model:value="yamlText" language="yaml" min-height="260px" />
-              <NAlert v-if="yamlError" type="error" :bordered="false" style="margin-top: 8px">{{ yamlError }}</NAlert>
-            </NTabPane>
-          </NTabs>
-          <NAlert v-if="f('config').feedback" type="error" :bordered="false">{{ f('config').feedback }}</NAlert>
+              <NAlert v-else-if="standaloneNodesLoaded && !standaloneNodes.length" type="info" :bordered="false">
+                尚未添加全局独立节点，请先前往「独立与订阅节点 → 独立节点」添加。
+              </NAlert>
+            </NSpace>
+          </NFormItem>
         </template>
       </NForm>
       <template #footer>
         <NSpace align="center">
           <NText v-if="nameConflict" type="error">名称与已有上游或代理组重复</NText>
+          <NText v-else-if="editing.draft.type === 'node' && referenceMissing" type="warning">选择要引用的独立节点</NText>
           <NText v-else-if="editing.draft.type === 'remote-host' && referenceMissing" type="warning">选择远端主机及连接凭据</NText>
           <NText v-else-if="referenceMissing" type="warning">选择目标入站及连接用户／档案</NText>
-          <NText v-else-if="typeMissing" type="warning">先在 YAML 中填写 type</NText>
           <NText v-else depth="3" class="drawer-hint">暂存后回到页面点「保存」才会写入</NText>
           <NButton @click="editing = null">取消</NButton>
-          <NButton type="primary" :disabled="!editing.draft.name || !!yamlError || typeMissing || nameConflict || referenceMissing" @click="confirm">暂存修改</NButton>
+          <NButton type="primary" :disabled="!editing.draft.name || nameConflict || referenceMissing" @click="confirm">暂存修改</NButton>
         </NSpace>
       </template>
     </NDrawerContent>

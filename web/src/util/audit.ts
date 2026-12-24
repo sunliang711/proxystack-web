@@ -21,6 +21,8 @@ const actionLabels: Record<string, string> = {
   'config.settings': '修改系统设置',
   'config.user': '修改用户',
   'config.stack': '修改 Stack',
+  'config.standalone_nodes': '修改独立节点',
+  'config.providers': '修改订阅来源',
   'config.rollback': '回滚配置',
   'config.import': '导入配置',
   'config.export': '导出配置',
@@ -29,6 +31,7 @@ const actionLabels: Record<string, string> = {
   'config.remote_sources': '修改远端节点源',
   'config.templates': '修改订阅模板',
   'runtime.apply': '应用配置',
+  'runtime.provider_update': '更新订阅来源',
   'runtime.unit': '启停服务',
   'stack.auto_stop': 'Stack 自动停止',
   'user.pause': '暂停 / 恢复用户',
@@ -71,6 +74,9 @@ export function auditActorQuery(input: string): string {
 }
 
 const objectLabels: Record<string, string> = {
+  standalone_nodes: '独立节点',
+  providers: '订阅来源',
+  remote_hosts: '远端主机',
   manual_nodes: '手工节点',
   remote_sources: '远端节点源',
   settings: '系统设置',
