@@ -513,7 +513,7 @@ const f = (path: string, hint?: string) => fieldState(props.errors, `${prefix.va
             <NText strong>直连上游订阅</NText>
             <NText depth="3">{{ directSummary }}</NText>
             <NTag v-if="directDisabled" size="small" :bordered="false">
-              {{ hasActiveRemoteHost ? '远端主机请到远端主机页开启' : '当前无可用直连源' }}
+              {{ hasActiveRemoteHost ? '远端主机直连请前往「远端主机」页' : '当前无可用直连源' }}
             </NTag>
             <NTag v-if="directHasErrors" size="small" type="error">有错误</NTag>
           </NSpace>
