@@ -200,6 +200,11 @@ func TestRemoteHostLifecycleClientsTrafficAndIntegrations(t *testing.T) {
 
 	overview, err := h.svc.TrafficOverviewData(ctx)
 	require.NoError(t, err)
+	require.Zero(t, overview.Today.Total.Total())
+	require.Zero(t, overview.Today.Users.Total())
+	require.Zero(t, overview.Month.Total.Total())
+	require.Zero(t, overview.Month.Users.Total())
+	require.Empty(t, overview.TopToday)
 	var yangOverview *app.OverviewRemoteHost
 	for i := range overview.RemoteHosts {
 		if overview.RemoteHosts[i].Name == "yang" {

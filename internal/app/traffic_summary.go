@@ -299,9 +299,9 @@ func (s *Service) TrafficOverviewData(ctx context.Context) (*TrafficOverview, er
 		for key, bytes := range users {
 			if key.StackID < 0 {
 				period.pickRemote(getRemote(-key.StackID)).Users.Add(bytes)
-			} else {
-				period.pick(get(key.StackID)).Users.Add(bytes)
+				continue
 			}
+			period.pick(get(key.StackID)).Users.Add(bytes)
 			period.target.Users.Add(bytes)
 			if id, _ := subjectUserID(key.Subject); id > 0 {
 				value := ranking[id]
@@ -334,7 +334,6 @@ func (s *Service) TrafficOverviewData(ctx context.Context) (*TrafficOverview, er
 				}
 				return usage.ByClient[i].Email < usage.ByClient[j].Email
 			})
-			period.target.Total.Add(usage.Total)
 		}
 		for id, item := range stacks {
 			usage := period.pick(item)
@@ -348,7 +347,7 @@ func (s *Service) TrafficOverviewData(ctx context.Context) (*TrafficOverview, er
 			return nil, err
 		}
 		for key, bytes := range previous {
-			if key.StackID < 0 || !dir.auto(key.StackID) {
+			if key.StackID > 0 && !dir.auto(key.StackID) {
 				period.target.Previous.Add(bytes)
 			}
 		}

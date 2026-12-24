@@ -254,7 +254,7 @@ func (s *Service) collectTraffic(ctx context.Context) {
 		checks = append(checks, check)
 		statuses[target.stackID] = status
 	}
-	remoteDeltas, remoteChecks, remoteStatuses := s.collectRemoteHostTraffic(ctx, now, known, &point, &total)
+	remoteDeltas, remoteChecks, remoteStatuses := s.collectRemoteHostTraffic(ctx, now, known, &point)
 	deltas = append(deltas, remoteDeltas...)
 	checks = append(checks, remoteChecks...)
 	for id, st := range remoteStatuses {
@@ -659,7 +659,7 @@ func csvField(value string) string {
 	return value
 }
 
-func (s *Service) collectRemoteHostTraffic(ctx context.Context, now time.Time, known map[int64]bool, point *LivePoint, total *traffic.Bytes) ([]traffic.Delta, []gapCheck, map[int64]CollectStatus) {
+func (s *Service) collectRemoteHostTraffic(ctx context.Context, now time.Time, known map[int64]bool, point *LivePoint) ([]traffic.Delta, []gapCheck, map[int64]CollectStatus) {
 	if s.RemoteHost == nil {
 		return nil, nil, nil
 	}
@@ -782,16 +782,6 @@ func (s *Service) collectRemoteHostTraffic(ctx context.Context, now time.Time, k
 		}
 		deltas = append(deltas, delta)
 		point.RemoteHosts[res.target.host.Name] = delta.Stack
-		for id, bytes := range delta.Users {
-			user := point.Users[id]
-			if user.Stacks == nil {
-				user.Stacks = map[string]traffic.Bytes{}
-			}
-			user.Bytes.Add(bytes)
-			user.Stacks["remote:"+res.target.host.Name] = bytes
-			point.Users[id] = user
-		}
-		total.Add(delta.Stack)
 		checks = append(checks, check)
 		statuses[trafficID] = status
 	}

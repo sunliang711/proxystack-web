@@ -160,7 +160,7 @@ const changeType = (trend: string) => (trend === 'up' || trend === 'new' ? 'warn
       </NGridItem>
     </NGrid>
     <NText depth="3" class="aggregator-note">
-      今日、本月流量是各 Stack 与远端主机入站之和<template v-if="autoStacks.length">，不含 auto stack {{ autoStacks.join('、') }}（它们的流量经 edge stack 的 relay 入站出去，已计入 edge stack）</template>；对比按上一期的同等已过时长计算。未归属到用户的流量通常来自 SOCKS5 / HTTP 共享账号，远端主机独立客户端单独统计且不计入用户配额。
+      今日、本月流量是各本地 Stack 入站之和<template v-if="autoStacks.length">，不含 auto stack {{ autoStacks.join('、') }}（它们的流量经 edge stack 的 relay 入站出去，已计入 edge stack）</template>，也不含下方单独统计的远端主机流量；对比按上一期的同等已过时长计算。未归属到用户的流量通常来自 SOCKS5 / HTTP 共享账号。
     </NText>
 
     <NCard title="实时速率（最近 1 小时，每分钟平均）" size="small">

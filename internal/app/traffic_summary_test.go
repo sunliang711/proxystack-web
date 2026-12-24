@@ -11,6 +11,8 @@ import (
 
 	"proxystack-web/internal/app"
 	"proxystack-web/internal/configdoc"
+	"proxystack-web/internal/domain"
+	"proxystack-web/internal/remotehost"
 	"proxystack-web/internal/traffic"
 	"proxystack-web/internal/units"
 	"proxystack-web/internal/xrayapi"
@@ -418,4 +420,114 @@ func TestLiveRateSkipsAggregatorStacks(t *testing.T) {
 	require.EqualValues(t, 20, point.Down)
 	require.EqualValues(t, 10, point.Stacks["auto"].Up)
 	require.EqualValues(t, 10, point.Stacks["usa1"].Up)
+}
+
+// TestOverviewExcludesRemoteHosts 验证总览总流量、归属用户、对比、排行和实时速率剔除远端主机，仅在远端主机明细中保留。
+func TestOverviewExcludesRemoteHosts(t *testing.T) {
+	h := newTrafficHarness(t)
+	ctx := context.Background()
+	actor := app.Actor{Name: "admin", IP: "127.0.0.1"}
+
+	fake := &remotehost.Fake{
+		InspectResult: &remotehost.InspectResult{
+			OS:   "linux",
+			Arch: "amd64",
+			Sudo: true,
+			Instances: []remotehost.DiscoveredInstance{{
+				Name:            "vmess-ws",
+				Protocol:        remotehost.ProtocolVmess,
+				Active:          true,
+				HasStatsService: true,
+				StatsEnabled:    true,
+			}},
+		},
+	}
+	h.svc.RemoteHost = fake
+	_, err := h.svc.GeneratePanelSSHIdentity(ctx, actor)
+	require.NoError(t, err)
+	created, err := h.svc.CreateRemoteHost(ctx, actor, configdoc.RemoteHost{
+		Name:               "rh1",
+		Enabled:            true,
+		SSHHost:            "203.0.113.30",
+		SSHPort:            22,
+		SSHUser:            "root",
+		HostKeyAlgorithm:   "ssh-ed25519",
+		HostKeyFingerprint: "SHA256:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+		Protocol:           remotehost.ProtocolVmess,
+		Domain:             "rh1.example.com",
+		Server:             "rh1.example.com",
+		Port:               443,
+		APIPort:            18080,
+		Users:              []configdoc.UserRef{{User: "alice"}},
+		Clients:            []configdoc.RemoteHostClient{{Email: "default@example.com", UUID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", Enabled: true}},
+	})
+	require.NoError(t, err)
+	_, err = h.svc.InspectRemoteHost(ctx, actor, created.ID)
+	require.NoError(t, err)
+
+	usa1 := h.stackID(t, "usa1")
+	aliceID := h.alice(t).ID
+	aliceSubject := strconv.FormatInt(aliceID, 10)
+	aliceEmail := domain.UserStatsEmail("alice", aliceID, 0)
+	loc := h.now.Location()
+	day := traffic.DayStart(h.now, loc)
+	yesterday := day.AddDate(0, 0, -1)
+
+	h.insertTraffic(t, "traffic_hour", yesterday.Add(time.Hour),
+		trafficRow{usa1, "inbound", "vmess", 100, 200},
+		trafficRow{-created.ID, "inbound", "vmess", 5000, 6000},
+	)
+	h.insertTraffic(t, "traffic_minute", h.now.Add(-2*time.Minute),
+		trafficRow{usa1, "inbound", "vmess", 300, 700},
+		trafficRow{usa1, "user", aliceSubject, 250, 650},
+		trafficRow{-created.ID, "inbound", "vmess", 9000, 12000},
+		trafficRow{-created.ID, "user", aliceSubject, 4000, 5000},
+		trafficRow{-created.ID, "client", "default@example.com", 5000, 7000},
+	)
+
+	// 先采集一次基线，再同时为本地 stack 与远端主机注入增量。
+	h.svc.TrafficTick(ctx)
+	h.api.AddStats(usa1API,
+		xrayapi.Stat{Name: "inbound>>>vmess>>>traffic>>>uplink", Value: 600},
+		xrayapi.Stat{Name: "inbound>>>vmess>>>traffic>>>downlink", Value: 1200},
+		xrayapi.Stat{Name: "user>>>" + aliceEmail + ">>>traffic>>>uplink", Value: 600},
+		xrayapi.Stat{Name: "user>>>" + aliceEmail + ">>>traffic>>>downlink", Value: 1200},
+	)
+	fake.AddStats("203.0.113.30",
+		xrayapi.Stat{Name: "inbound>>>vmess>>>traffic>>>uplink", Value: 6000},
+		xrayapi.Stat{Name: "inbound>>>vmess>>>traffic>>>downlink", Value: 12000},
+		xrayapi.Stat{Name: "user>>>" + aliceEmail + ">>>traffic>>>uplink", Value: 2400},
+		xrayapi.Stat{Name: "user>>>" + aliceEmail + ">>>traffic>>>downlink", Value: 3600},
+		xrayapi.Stat{Name: "user>>>default@example.com>>>traffic>>>uplink", Value: 3600},
+		xrayapi.Stat{Name: "user>>>default@example.com>>>traffic>>>downlink", Value: 8400},
+	)
+	h.now = h.now.Add(time.Minute)
+	h.svc.TrafficTick(ctx)
+
+	overview, err := h.svc.TrafficOverviewData(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 2800, overview.Today.Total.Total())
+	require.EqualValues(t, 2700, overview.Today.Users.Total())
+	require.EqualValues(t, 300, overview.Today.Previous.Total())
+	require.EqualValues(t, 2800, overview.Month.Total.Total())
+	require.EqualValues(t, 2700, overview.Month.Users.Total())
+	require.EqualValues(t, 0, overview.Month.Previous.Total())
+	require.Len(t, overview.TopToday, 1)
+	require.EqualValues(t, 2700, overview.TopToday[0].Total())
+
+	require.Len(t, overview.RemoteHosts, 1)
+	rh := overview.RemoteHosts[0]
+	require.Equal(t, "rh1", rh.Name)
+	require.EqualValues(t, 39000, rh.Today.Total.Total())
+	require.EqualValues(t, 15000, rh.Today.Users.Total())
+	require.EqualValues(t, 24000, rh.Today.Clients.Total())
+
+	require.NotEmpty(t, overview.Live)
+	point := overview.Live[len(overview.Live)-1]
+	require.EqualValues(t, 10, point.Up)
+	require.EqualValues(t, 20, point.Down)
+	require.EqualValues(t, 10, point.Users[aliceID].Up)
+	require.EqualValues(t, 20, point.Users[aliceID].Down)
+	require.EqualValues(t, 100, point.RemoteHosts["rh1"].Up)
+	require.EqualValues(t, 200, point.RemoteHosts["rh1"].Down)
 }
