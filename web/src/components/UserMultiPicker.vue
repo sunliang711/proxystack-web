@@ -16,12 +16,14 @@ const DEFAULT_PROFILE_KEY = '\0default'
 const props = withDefaults(defineProps<{
   users: UserPickerOption[]
   selectedProfiles?: Record<string, string>
+  disabled?: boolean
   emptyText?: string
   selectAllLabel?: string
   clearAllLabel?: string
   onSelectAll?: () => void
   onClearAll?: () => void
 }>(), {
+  disabled: false,
   emptyText: '暂无用户',
   selectAllLabel: '添加全部',
   clearAllLabel: '删除全部',
@@ -114,12 +116,13 @@ function toggle(name: string) {
   if (selectedSet.value.has(name)) {
     value.value = value.value.filter((item) => item !== name)
   } else {
+    if (props.disabled) return
     value.value = [...value.value, name]
   }
 }
 
 function selectVisible() {
-  if (!visibleMissing.value.length) return
+  if (props.disabled || !visibleMissing.value.length) return
   value.value = [...value.value, ...visibleMissing.value.map((item) => item.name)]
 }
 
@@ -130,7 +133,7 @@ function clearVisible() {
 }
 
 function selectAll() {
-  if (!missingUsers.value.length) return
+  if (props.disabled || !missingUsers.value.length) return
   if (props.onSelectAll) {
     props.onSelectAll()
     return
@@ -149,7 +152,7 @@ function clearAll() {
 </script>
 
 <template>
-  <div class="user-picker">
+  <div class="user-picker" :class="{ disabled: props.disabled }">
     <div class="picker-toolbar">
       <NInput
         v-model:value="query"
@@ -173,12 +176,13 @@ function clearAll() {
         v-for="item in visibleItems"
         :key="item.name"
         class="picker-item"
-        :class="{ selected: selectedSet.has(item.name) }"
+        :class="{ selected: selectedSet.has(item.name), disabled: props.disabled && !selectedSet.has(item.name) }"
       >
         <button
           type="button"
           role="checkbox"
           :aria-checked="selectedSet.has(item.name)"
+          :disabled="props.disabled && !selectedSet.has(item.name)"
           class="picker-toggle"
           :title="item.remark ? `${item.name}（${item.remark}）` : item.name"
           @click="toggle(item.name)"
@@ -194,6 +198,7 @@ function clearAll() {
           trigger="click"
           size="small"
           placement="bottom-end"
+          :disabled="props.disabled"
           :options="profileMenuOptions(item)"
           @select="(key: string | number) => selectProfile(item.name, key)"
         >
@@ -220,10 +225,10 @@ function clearAll() {
       </NText>
       <NSpace align="center" :size="6">
         <template v-if="hasQuery">
-          <NButton size="tiny" secondary :disabled="!visibleMissing.length" @click="selectVisible">全选匹配</NButton>
+          <NButton size="tiny" secondary :disabled="props.disabled || !visibleMissing.length" @click="selectVisible">全选匹配</NButton>
           <NButton size="tiny" secondary :disabled="!visibleSelected.length" @click="clearVisible">取消匹配</NButton>
         </template>
-        <NButton size="tiny" secondary :disabled="!missingUsers.length" @click="selectAll">
+        <NButton size="tiny" secondary :disabled="props.disabled || !missingUsers.length" @click="selectAll">
           {{ !knownCount ? emptyText : missingUsers.length ? selectAllLabel : '已全部添加' }}
         </NButton>
         <NButton size="tiny" secondary :disabled="!selectedCount" @click="clearAll">{{ clearAllLabel }}</NButton>
@@ -278,9 +283,18 @@ function clearAll() {
 .picker-item:hover {
   border-color: var(--ps-accent);
 }
+.picker-item.disabled {
+  opacity: 0.55;
+}
+.picker-item.disabled:hover {
+  border-color: var(--ps-border);
+}
 .picker-item.selected {
   border-color: var(--ps-accent);
   background: var(--ps-accent-soft);
+}
+.picker-toggle:disabled {
+  cursor: not-allowed;
 }
 .picker-toggle {
   display: flex;

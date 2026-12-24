@@ -41,10 +41,10 @@ export const navGroups: { key: string; label: string; items: NavItem[] }[] = [
     key: 'proxy',
     label: '代理',
     items: [
+      { name: 'users', label: '用户', icon: PeopleOutline },
       { name: 'stacks', label: 'Stack', icon: LayersOutline },
       { name: 'remote-hosts', label: '远端主机', icon: CloudOutline },
       { name: 'upstream-nodes', label: '独立与订阅节点', icon: GitBranchOutline },
-      { name: 'users', label: '用户', icon: PeopleOutline },
     ],
   },
   {

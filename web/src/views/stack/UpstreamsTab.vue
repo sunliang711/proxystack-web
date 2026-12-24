@@ -91,6 +91,8 @@ const providerDirectCount = computed(() => {
   return (props.stack.mihomo.providers ?? []).reduce((sum, provider) => sum + (provider.direct_nodes?.length ?? 0), 0)
 })
 const directSourceCount = computed(() => externalCount.value + providerDirectCount.value)
+const hasActiveRemoteHost = computed(() => props.stack.mihomo.upstreams.some((upstream) => upstream.enabled !== false && upstream.type === 'remote-host'))
+const directDisabled = computed(() => directSourceCount.value === 0)
 
 // 直连订阅默认折叠，出现校验错误时自动展开，切换 Stack 时恢复折叠。
 const directHasErrors = computed(() =>
@@ -510,20 +512,37 @@ const f = (path: string, hint?: string) => fieldState(props.errors, `${prefix.va
           <NSpace align="center" :size="8">
             <NText strong>直连上游订阅</NText>
             <NText depth="3">{{ directSummary }}</NText>
+            <NTag v-if="directDisabled" size="small" :bordered="false">
+              {{ hasActiveRemoteHost ? '远端主机请到远端主机页开启' : '当前无可用直连源' }}
+            </NTag>
             <NTag v-if="directHasErrors" size="small" type="error">有错误</NTag>
           </NSpace>
         </template>
+        <NAlert v-if="directDisabled" :type="directUsers.length ? 'warning' : 'info'" :bordered="false" style="margin-bottom: 12px">
+          <template v-if="hasActiveRemoteHost">
+            当前 Stack 仅包含「远端主机」或引用类上游，不支持通过此处下发直连节点，已禁用新增直连用户。
+            如需给用户下发远端主机直连节点并保留流量统计与限额管控，请前往「<RouterLink :to="{ name: 'remote-hosts' }">远端主机</RouterLink> → 编辑 → 托管用户与直连订阅」开启；或先在上方列表点击「转为独立节点」后再配置。
+          </template>
+          <template v-else>
+            当前 Stack 没有启用中的「独立节点」上游，也没有在「订阅来源」中勾选直连节点，无法通过此处下发直连节点，已禁用新增直连用户。
+            请先添加或启用独立节点，或前往「<RouterLink :to="{ name: 'upstream-nodes', query: { tab: 'providers' } }">独立与订阅节点 → 订阅来源</RouterLink>」勾选直连节点。
+          </template>
+          <template v-if="directUsers.length">
+            （当前已选 {{ directUsers.length }} 位用户不会生效，可直接取消勾选或点下方「清空」。）
+          </template>
+        </NAlert>
         <NForm label-placement="top">
           <NFormItem label="允许直连的用户" v-bind="fieldState(errors, 'direct_users')">
             <UserMultiPicker
               v-model:value="directUsers"
               :users="users"
+              :disabled="directDisabled"
               select-all-label="选择所有用户"
               clear-all-label="清空"
             />
           </NFormItem>
           <NFormItem label="直连节点后缀" v-bind="fieldState(errors, 'direct_suffix', '保留输入中的空格；留空使用默认值「 [DRT]」，其中包含一个前导空格')">
-            <NInput v-model:value="directSuffix" placeholder=" [DRT]" style="max-width: 360px" />
+            <NInput v-model:value="directSuffix" :disabled="directDisabled && !directUsers.length" placeholder=" [DRT]" style="max-width: 360px" />
           </NFormItem>
         </NForm>
         <NText depth="3">命名示例：<NText code style="white-space: pre-wrap">{{ directNameExample }}</NText></NText>
