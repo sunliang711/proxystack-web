@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onMounted, ref, watch, type VNodeChild } from 'vue'
+import { computed, h, onMounted, onScopeDispose, ref, watch, type VNodeChild } from 'vue'
 import { RouterLink } from 'vue-router'
 import {
   NAlert, NButton, NCard, NCollapse, NCollapseItem, NDataTable, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent,
@@ -13,6 +13,8 @@ import ErrorList from '../components/ErrorList.vue'
 import RemoteHostClientsDrawer from '../components/RemoteHostClientsDrawer.vue'
 import TemplateInput from '../components/TemplateInput.vue'
 import UserMultiPicker from '../components/UserMultiPicker.vue'
+import { useBackgroundTask } from '../composables/useBackgroundTask'
+import { taskCenter } from '../tasks'
 import { formatTime } from '../util/format'
 import { regions, xrayLogLevels } from '../util/options'
 
@@ -43,14 +45,25 @@ const errors = ref<FormErrors>(emptyErrors())
 const overridesOpen = ref<string[]>([])
 const userFilter = ref('')
 
-async function load() {
-  loading.value = true
+const trackedApplyIds = new Set<number>()
+const trackTask = useBackgroundTask(() => {
+  trackedApplyIds.clear()
+  void load(true)
+})
+onScopeDispose(taskCenter.onFinished((task) => {
+  if (task.source === 'task' && task.kind === 'remote-host-apply' && !trackedApplyIds.delete(task.id) && hosts.value.some((h) => h.applying)) {
+    void load(true)
+  }
+}))
+
+async function load(silent = false) {
+  if (silent !== true) loading.value = true
   const [idRes, hostRes, userRes] = await Promise.all([
     api.GET('/api/ssh/identity'),
     api.GET('/api/remote-hosts'),
     api.GET('/api/users'),
   ])
-  loading.value = false
+  if (silent !== true) loading.value = false
   if (idRes.data) identity.value = idRes.data
   if (hostRes.data) {
     hosts.value = hostRes.data
@@ -385,11 +398,13 @@ async function applyHost(host: RemoteHostView) {
     message.error(problemMessage(error, '发起应用任务失败'))
     return
   }
+  trackedApplyIds.add(data.task_id)
+  trackTask(data.task_id)
   message.success(() => h(NSpace, { size: 8, align: 'center' }, () => [
     h('span', `已启动 ${host.name} 部署任务`),
     h(RouterLink, { to: { name: 'task-detail', params: { id: data.task_id } }, style: 'color: inherit; text-decoration: underline' }, () => '查看任务进度 ↗'),
   ]))
-  await load()
+  await load(true)
 }
 
 function authorizedKeysSetupCommand(host: { ssh_user: string }, entry?: string) {
@@ -819,5 +834,5 @@ const columns: DataTableColumns<RemoteHostView> = [
     </NSpace>
   </NModal>
 
-  <RemoteHostClientsDrawer :host="clientsHost" @close="clientsHost = null" @updated="load" />
+  <RemoteHostClientsDrawer :host="clientsHost" @close="clientsHost = null" @updated="() => void load()" />
 </template>
