@@ -5,9 +5,10 @@ import { createServer } from 'vite'
 let server
 let stackTopology
 let stackFlow
+let edgeExitMeta
 before(async () => {
   server = await createServer({ configFile: false, server: { middlewareMode: true }, logLevel: 'silent' })
-  ;({ stackTopology, stackFlow } = await server.ssrLoadModule('/src/util/flow.ts'))
+  ;({ stackTopology, stackFlow, edgeExitMeta } = await server.ssrLoadModule('/src/util/flow.ts'))
 })
 after(async () => { await server?.close() })
 
@@ -147,4 +148,44 @@ test('通用引用沿其他 stack 转发，详情图显示引用的来源和去�
   const targetFlow = stackFlow(detail, [target, auto])
   assert.ok(targetFlow.nodes.some((node) => node.id === 'ref:auto'))
   assert.ok(targetFlow.edges.some((edge) => edge.from === 'ref:auto' && edge.to === 'in:main'))
+})
+
+test('远端主机出口与混合出口识别，并在拓扑图和详情流向中展示远端主机节点', () => {
+  const remoteOnly = stack('rh-only', {
+    upstreams: [{ type: 'remote-host', name: 'hk-node', remote_host: 'hk', user: 'alice', enabled: true }],
+  })
+  const rawOnly = stack('raw-only', { upstreams: [raw('a')] })
+  const mixed = stack('mixed', {
+    upstreams: [
+      { type: 'remote-host', name: 'jp-node', remote_host: 'jp', remote_client: 'guest', enabled: true },
+      raw('b'),
+    ],
+  })
+  assert.equal(edgeExitMeta(remoteOnly).label, 'edge · 远端主机')
+  assert.deepEqual(edgeExitMeta(remoteOnly).remoteHosts, ['hk'])
+  assert.equal(edgeExitMeta(rawOnly).label, 'edge · 独立节点')
+  assert.equal(edgeExitMeta(mixed).label, 'edge · 混合出口')
+
+  const graph = stackTopology([remoteOnly, rawOnly, mixed])
+  const node = (id) => graph.nodes.find((item) => item.id === id)
+  assert.equal(node('remote-host').title, '远端主机')
+  assert.deepEqual(node('remote-host').lines, ['2 个远端主机节点', 'hk', 'jp'])
+  assert.deepEqual(node('remote-host').filter.stackIds, [remoteOnly.id, mixed.id])
+  assert.deepEqual(node('upstream').filter.stackIds, [rawOnly.id, mixed.id])
+
+  const flow = stackFlow({
+    name: remoteOnly.name,
+    xray: { enabled: true, inbounds: [], outbound: { type: 'mihomo' } },
+    mihomo: {
+      enabled: true, mode: 'Rule',
+      socks: { name: 'socks', listen: '127.0.0.1', port: 1080, auth: 'none', accounts: [] },
+      http: { enabled: false },
+      rules: { final: 'AllProxy', extra: [] },
+      upstreams: [{ name: 'hk-node', enabled: true, type: 'remote-host', remote_host: 'hk', user: 'alice', profile: '' }],
+      groups: [{ name: 'AllProxy', type: 'select', proxies: ['hk-node'] }],
+    },
+  }, [remoteOnly])
+  const upNode = flow.nodes.find((item) => item.id === 'up:hk-node')
+  assert.equal(upNode.subtitle, '远端主机')
+  assert.deepEqual(upNode.lines, ['hk', 'alice / default'])
 })

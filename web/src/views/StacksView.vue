@@ -2,7 +2,7 @@
 import { computed, h, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
-  NAlert, NButton, NCard, NDataTable, NDynamicTags, NEmpty, NForm, NFormItem, NGrid, NGridItem, NIcon, NInput, NModal, NRadio,
+  NAlert, NButton, NCard, NDataTable, NDynamicTags, NEmpty, NForm, NFormItem, NGrid, NGridItem, NIcon, NInput, NModal, NRadio, NRadioButton,
   NRadioGroup, NSelect, NSpace, NStep, NSteps, NTag, NText, NTooltip, useMessage, type DataTableColumns,
 } from 'naive-ui'
 import { RefreshOutline } from '@vicons/ionicons5'
@@ -19,7 +19,7 @@ import UnitStatus from '../components/UnitStatus.vue'
 import { useEgress } from '../composables/useEgress'
 import { useMobile } from '../composables/useMobile'
 import { runtime } from '../runtime'
-import { stackTopology, type FlowNode } from '../util/flow'
+import { edgeExitMeta, stackTopology, type FlowNode } from '../util/flow'
 import { tipTitle } from '../util/table'
 
 type Summary = Schemas['StackSummary']
@@ -68,6 +68,8 @@ watch(showTopology, (show) => {
   }
 })
 // 点击拓扑中的类别节点筛选下方列表，再次点击同一节点取消。
+type QuickFilter = 'all' | 'remote-host' | 'raw' | 'provider' | 'auto' | 'other'
+const quickFilter = ref<QuickFilter>('all')
 const topologyFilter = ref<{ node: string; label: string; stackIds: number[] } | null>(null)
 const tablePanel = ref<{ $el: HTMLElement } | null>(null)
 function selectTopology(node: FlowNode) {
@@ -76,6 +78,7 @@ function selectTopology(node: FlowNode) {
     return
   }
   if (!node.filter) return
+  quickFilter.value = 'all'
   if (topologyFilter.value?.node === node.id) {
     topologyFilter.value = null
     return
@@ -83,6 +86,35 @@ function selectTopology(node: FlowNode) {
   topologyFilter.value = { node: node.id, ...node.filter }
   tablePanel.value?.$el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
+function matchesQuickFilter(row: Summary, filter: QuickFilter): boolean {
+  if (filter === 'all') return true
+  if (filter === 'auto') return row.role === 'auto'
+  if (row.role !== 'edge') return false
+  const meta = edgeExitMeta(row)
+  if (filter === 'remote-host') return meta.hasRemoteHost
+  if (filter === 'raw') return meta.hasRaw
+  if (filter === 'provider') return meta.hasProvider
+  return !meta.hasRemoteHost && !meta.hasRaw && !meta.hasProvider
+}
+const quickFilterOptions = computed(() => {
+  const candidates: { value: QuickFilter; label: string; always?: boolean }[] = [
+    { value: 'all', label: '全部', always: true },
+    { value: 'remote-host', label: '远端主机', always: true },
+    { value: 'raw', label: '独立节点', always: true },
+    { value: 'provider', label: '订阅节点' },
+    { value: 'auto', label: '聚合测速', always: true },
+    { value: 'other', label: '直连 / 外代' },
+  ]
+  return candidates
+    .map((item) => ({
+      ...item,
+      count: stacks.value.filter((row) => matchesQuickFilter(row, item.value)).length,
+    }))
+    .filter((item) => item.always || item.count > 0)
+})
+watch(quickFilter, (value) => {
+  if (value !== 'all') topologyFilter.value = null
+})
 // 列表重新加载后按新的拓扑更新筛选；对应类别消失时取消筛选。
 watch(topology, (graph) => {
   const current = topologyFilter.value
@@ -92,7 +124,8 @@ watch(topology, (graph) => {
 })
 const shownStacks = computed(() => {
   const filter = topologyFilter.value
-  return filter ? stacks.value.filter((stack) => filter.stackIds.includes(stack.id)) : stacks.value
+  if (filter) return stacks.value.filter((stack) => filter.stackIds.includes(stack.id))
+  return stacks.value.filter((stack) => matchesQuickFilter(stack, quickFilter.value))
 })
 
 // 出口 IP：优先读取浏览器本地缓存，没有缓存时查询，手动刷新后更新缓存。
@@ -111,9 +144,10 @@ watch(
   (started) => started.forEach((stack) => egress.refreshOne(stack)),
 )
 
-/** 角色保留英文名，并附上中文含义。 */
-function roleLabel(role: Summary['role']) {
-  return role === 'auto' ? 'auto · 聚合测速' : 'edge · 独立出口'
+/** 角色保留英文名，并按出口类型细分显示中文含义。 */
+function roleLabel(row: Summary) {
+  if (row.role === 'auto') return 'auto · 聚合测速'
+  return edgeExitMeta(row).label
 }
 
 function mihomoActive(name: string): boolean {
@@ -123,10 +157,11 @@ function mihomoActive(name: string): boolean {
 /** 窄屏按此顺序优先显示名称、运行状态和出口 IP，入站和监听在编辑页查看。 */
 const mobileKeys = ['name', 'runtime', 'egress']
 
-/** 名称列的第二行：角色、标签和成员，合并显示以省出列宽。 */
+/** 名称列的第二行：角色、标签和成员或远端主机，合并显示以省出列宽。 */
 function nameCell(row: Summary) {
+  const remoteHosts = row.role === 'edge' ? edgeExitMeta(row).remoteHosts : []
   const meta = [
-    h(NText, { depth: 3, style: 'font-size: 12px' }, () => roleLabel(row.role)),
+    h(NText, { depth: 3, style: 'font-size: 12px' }, () => roleLabel(row)),
     row.relays_only && row.role === 'edge'
       ? h(NTooltip, null, {
           trigger: () => h(NTag, { size: 'tiny', type: 'warning', bordered: false }, () => '应为 auto'),
@@ -139,7 +174,11 @@ function nameCell(row: Summary) {
   return h('div', { class: 'name-cell' }, [
     h(RouterLink, { to: { name: 'stack', params: { id: row.id } } }, { default: () => row.name }),
     h('div', { class: 'name-meta' }, meta),
-    row.role === 'auto' ? h(NText, { depth: 3, style: 'font-size: 12px' }, () => `成员：${row.members.join('、') || '无'}`) : null,
+    row.role === 'auto'
+      ? h(NText, { depth: 3, style: 'font-size: 12px' }, () => `成员：${row.members.join('、') || '无'}`)
+      : remoteHosts.length
+        ? h(NText, { depth: 3, style: 'font-size: 12px' }, () => `远端：${remoteHosts.join('、')}`)
+        : null,
   ])
 }
 
@@ -157,7 +196,7 @@ function runtimeCell(row: Summary) {
 const allColumns: DataTableColumns<Summary> = [
   { type: 'selection', fixed: 'left' },
   {
-    title: tipTitle('名称', '名称下方是角色和标签。edge：独立出口，流量经本 stack 的上游直接出去。auto：聚合多个 edge stack 的 relay 入站，按测速或负载均衡挑选出口。'),
+    title: tipTitle('名称', '名称下方是角色、出口去向和标签。edge 会按实际出口细分显示为远端主机、独立节点、订阅节点、混合出口、本机直连或外部代理；auto 为聚合测速，汇总多个 edge stack 的入站按测速或负载均衡挑选出口。'),
     key: 'name',
     width: 190,
     fixed: 'left',
@@ -296,9 +335,16 @@ async function create() {
         <NButton type="primary" @click="openWizard">新建 Stack</NButton>
       </NSpace>
     </template>
-    <NSpace v-if="topologyFilter" align="center" :size="8" class="topology-filter">
-      <NText depth="3">按流量拓扑筛选：</NText>
-      <NTag closable type="info" :bordered="false" @close="topologyFilter = null">{{ topologyFilter.label }} · {{ shownStacks.length }} / {{ stacks.length }}</NTag>
+    <NSpace v-if="stacks.length || topologyFilter" justify="space-between" align="center" :size="8" wrap class="topology-filter">
+      <NRadioGroup v-if="stacks.length" v-model:value="quickFilter" size="small" @update:value="() => { topologyFilter = null }">
+        <NRadioButton v-for="item in quickFilterOptions" :key="item.value" :value="item.value">
+          {{ item.label }} ({{ item.count }})
+        </NRadioButton>
+      </NRadioGroup>
+      <NSpace v-if="topologyFilter" align="center" :size="8">
+        <NText depth="3">按流量拓扑筛选：</NText>
+        <NTag closable type="info" :bordered="false" @close="topologyFilter = null">{{ topologyFilter.label }} · {{ shownStacks.length }} / {{ stacks.length }}</NTag>
+      </NSpace>
     </NSpace>
     <NDataTable
       v-model:checked-row-keys="checked"

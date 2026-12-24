@@ -75,6 +75,55 @@ function layers(names: string[], sources: Map<string, string[]>): Map<string, nu
 const protocolNames: Record<string, string> = { vmess: 'VMess', shadowsocks: 'Shadowsocks', socks5: 'SOCKS5', http: 'HTTP' }
 const groupTypes: Record<string, string> = { select: '手动选择', 'url-test': '自动测速', 'load-balance': '负载均衡', fallback: '故障转移' }
 
+export type EdgeExitKind = 'remote-host' | 'raw' | 'provider' | 'mixed' | 'direct' | 'external' | 'relay'
+
+/** 判断 edge stack 的具体出口类别，供列表展示、筛选和拓扑图复用。 */
+export function edgeExitMeta(stack: Pick<Summary, 'role' | 'outbound' | 'upstreams' | 'providers'>): {
+  kind: EdgeExitKind
+  label: string
+  remoteHosts: string[]
+  hasRemoteHost: boolean
+  hasRaw: boolean
+  hasProvider: boolean
+} {
+  const activeUpstreams = stack.upstreams.filter((upstream) => upstream.enabled !== false)
+  const remoteHosts = [...new Set(
+    activeUpstreams
+      .filter((upstream) => upstream.type === 'remote-host')
+      .map((upstream) => upstream.remote_host)
+      .filter((host): host is string => !!host),
+  )]
+  const hasRemoteHost = activeUpstreams.some((upstream) => upstream.type === 'remote-host')
+  const hasRaw = activeUpstreams.some((upstream) => upstream.type === 'raw')
+  const hasProvider = (stack.providers?.length ?? 0) > 0
+  const hasInboundRef = activeUpstreams.some((upstream) => isInboundReference(upstream.type))
+
+  if (stack.outbound.type === 'direct') {
+    return { kind: 'direct', label: 'edge · 本机直连', remoteHosts, hasRemoteHost, hasRaw, hasProvider }
+  }
+  if (stack.outbound.type !== 'mihomo') {
+    return { kind: 'external', label: 'edge · 外部代理', remoteHosts, hasRemoteHost, hasRaw, hasProvider }
+  }
+
+  const activeKinds = [hasRemoteHost ? 'remote-host' : null, hasRaw ? 'raw' : null, hasProvider ? 'provider' : null].filter(Boolean) as EdgeExitKind[]
+  if (activeKinds.length > 1) {
+    return { kind: 'mixed', label: 'edge · 混合出口', remoteHosts, hasRemoteHost, hasRaw, hasProvider }
+  }
+  if (activeKinds[0] === 'remote-host') {
+    return { kind: 'remote-host', label: 'edge · 远端主机', remoteHosts, hasRemoteHost, hasRaw, hasProvider }
+  }
+  if (activeKinds[0] === 'raw') {
+    return { kind: 'raw', label: 'edge · 独立节点', remoteHosts, hasRemoteHost, hasRaw, hasProvider }
+  }
+  if (activeKinds[0] === 'provider') {
+    return { kind: 'provider', label: 'edge · 订阅节点', remoteHosts, hasRemoteHost, hasRaw, hasProvider }
+  }
+  if (hasInboundRef) {
+    return { kind: 'relay', label: 'edge · 转发出口', remoteHosts, hasRemoteHost, hasRaw, hasProvider }
+  }
+  return { kind: 'direct', label: 'edge · 本机直连', remoteHosts, hasRemoteHost, hasRaw, hasProvider }
+}
+
 /**
  * Stack 列表页的概要流向：客户端 → 聚合测速 Stack → 独立出口 Stack → 出口类别 → 互联网。
  * 节点按类别汇总、显示数量，不逐个列出 stack；每个类别节点带上所含 stack，点击后在列表中筛选。
@@ -92,16 +141,19 @@ export function stackTopology(stacks: Summary[]): FlowGraph {
   const referenced = (stack: Summary) =>
     viaMihomo(stack) ? [...new Set(stack.upstreams.filter((upstream) => upstream.enabled !== false && isInboundReference(upstream.type) && byName.has(upstream.stack)).map((upstream) => upstream.stack))] : []
 
-  type Exit = 'upstream' | 'external' | 'direct'
+  type Exit = 'remote-host' | 'upstream' | 'external' | 'direct'
   /** stack 自己的出口；只经其他 stack 转发、或 Xray / Mihomo 未启用时没有自己的出口。 */
-  const exitOf = (stack: Summary): Exit | null => {
-    if (!stack.xray_enabled) return null
-    if (stack.outbound.type === 'direct') return 'direct'
-    if (stack.outbound.type !== 'mihomo') return 'external'
-    if (!viaMihomo(stack)) return null
-    if (stack.upstreams.some((upstream) => upstream.enabled !== false && upstream.type === 'raw') || stack.providers?.length) return 'upstream'
+  const exitsOf = (stack: Summary): Exit[] => {
+    if (!stack.xray_enabled) return []
+    if (stack.outbound.type === 'direct') return ['direct']
+    if (stack.outbound.type !== 'mihomo') return ['external']
+    if (!viaMihomo(stack)) return []
+    const exits: Exit[] = []
+    if (stack.upstreams.some((upstream) => upstream.enabled !== false && upstream.type === 'remote-host')) exits.push('remote-host')
+    if (stack.upstreams.some((upstream) => upstream.enabled !== false && upstream.type === 'raw') || stack.providers?.length) exits.push('upstream')
+    if (exits.length) return exits
     // 没有任何上游时代理组里只剩 DIRECT。
-    return referenced(stack).length ? null : 'direct'
+    return referenced(stack).length ? [] : ['direct']
   }
 
   const autos = stacks.filter((stack) => stack.role === 'auto')
@@ -154,6 +206,14 @@ export function stackTopology(stacks: Summary[]): FlowGraph {
 
   const exits: { id: Exit; title: string; subtitle?: string; tone: FlowTone; label: string; lines: (members: Summary[]) => string[] }[] = [
     {
+      id: 'remote-host', title: '远端主机', tone: 'upstream', label: '经远端主机出口',
+      lines: (members) => {
+        const upstreams = members.flatMap((stack) => stack.upstreams.filter((upstream) => upstream.enabled !== false && upstream.type === 'remote-host'))
+        const hosts = [...new Set(upstreams.map((upstream) => upstream.remote_host).filter((host): host is string => !!host))]
+        return [`${upstreams.length} 个远端主机节点`, ...limit(hosts, '台')]
+      },
+    },
+    {
       id: 'upstream', title: '上游节点', tone: 'upstream', label: '经上游节点出口',
       lines: (members) => {
         const external = members.reduce((sum, stack) => sum + stack.upstreams.filter((upstream) => upstream.enabled !== false && upstream.type === 'raw').length, 0)
@@ -169,7 +229,7 @@ export function stackTopology(stacks: Summary[]): FlowGraph {
   ]
   const exitLabels: string[] = []
   for (const exit of exits) {
-    const members = stacks.filter((stack) => exitOf(stack) === exit.id)
+    const members = stacks.filter((stack) => exitsOf(stack).includes(exit.id))
     if (!members.length) continue
     nodes.push(group(exit.id, exitColumn, exit.title, members, exit.tone, exit.label, exit.lines(members)))
     edges.push({ from: exit.id, to: 'internet' })
@@ -367,6 +427,20 @@ export function stackFlow(stack: Stack, summaries: Summary[]): FlowGraph {
         stackId: byName.get(upstream.stack)?.id,
       })
       if (!disabled) edges.push({ from: id, to: 'internet', label: `经 ${upstream.stack}` })
+    } else if (upstream.type === 'remote-host') {
+      const account = upstream.remote_client ? `[独立] ${upstream.remote_client}` : upstream.user ? `${upstream.user} / ${upstream.profile || 'default'}` : ''
+      nodes.push({
+        id,
+        column: upstreamColumn,
+        title: upstream.name,
+        badge: disabled ? '已停用' : undefined,
+        subtitle: '远端主机',
+        lines: [upstream.remote_host, account].filter((line): line is string => !!line),
+        tone: 'upstream',
+        dim: unused,
+        hint: disabled ? '该上游已停用，不会写入 Mihomo 配置' : unused ? '没有被代理组或规则引用，流量不会经过它' : undefined,
+      })
+      if (!disabled) edges.push({ from: id, to: 'internet' })
     } else {
       const config = (upstream.config ?? {}) as Record<string, unknown>
       nodes.push({
