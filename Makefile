@@ -7,9 +7,12 @@ LDFLAGS := -s -w \
 	-X proxystack-web/internal/version.Date=$(DATE)
 NPM ?= npm
 
-.PHONY: all web gen build test e2e dist dev-init dev-serve clean
+.PHONY: all web web-build gen build test e2e dist dist-bins dist-amd64 dist-arm64 dev-init dev-serve clean
 
 all: web build
+
+web-build:
+	cd web && $(NPM) run build
 
 web:
 	cd web && $(NPM) ci && $(NPM) run build
@@ -31,20 +34,25 @@ e2e: web
 	tests/e2e/run.sh
 
 # 发布产物：裸二进制供 install.sh 和面板自更新下载，tar.gz 带 deploy 目录用于离线安装。
-dist: web
+dist-amd64 dist-arm64:
+	@set -e; \
+	arch=$(patsubst dist-%,%,$@); \
+	binary=proxystack-web-linux-$$arch; \
+	package=proxystack-web-$(VERSION)-linux-$$arch; \
+	CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o dist/$$binary ./cmd/proxystack-web; \
+	mkdir dist/$$package; \
+	cp dist/$$binary dist/$$package/proxystack-web; \
+	cp -R deploy dist/$$package/deploy; \
+	COPYFILE_DISABLE=1 tar -C dist -czf dist/$$package.tar.gz $$package; \
+	rm -rf dist/$$package; \
+	(cd dist && shasum -a 256 $$binary > $$binary.sha256 && shasum -a 256 $$package.tar.gz > $$package.tar.gz.sha256)
+
+dist-bins:
 	rm -rf dist
 	mkdir -p dist
-	set -e; for arch in amd64 arm64; do \
-		binary=proxystack-web-linux-$$arch; \
-		package=proxystack-web-$(VERSION)-linux-$$arch; \
-		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o dist/$$binary ./cmd/proxystack-web; \
-		mkdir dist/$$package; \
-		cp dist/$$binary dist/$$package/proxystack-web; \
-		cp -R deploy dist/$$package/deploy; \
-		COPYFILE_DISABLE=1 tar -C dist -czf dist/$$package.tar.gz $$package; \
-		rm -rf dist/$$package; \
-		(cd dist && shasum -a 256 $$binary > $$binary.sha256 && shasum -a 256 $$package.tar.gz > $$package.tar.gz.sha256); \
-	done
+	$(MAKE) -j2 dist-amd64 dist-arm64
+
+dist: web dist-bins
 
 # 开发模式：实例目录 .dev，面板走 HTTP 监听 127.0.0.1:9090。
 dev-init:

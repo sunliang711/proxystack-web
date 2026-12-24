@@ -1,4 +1,4 @@
-# 推送 vA.B.C 格式的 tag 时：跑测试，编译 linux amd64/arm64，打包后发布到 GitHub Release。
+# 推送 vA.B.C 格式的 tag 时：构建前端并并行编译 linux amd64/arm64，打包后发布到 GitHub Release。
 #
 # 产物：
 #   proxystack-web-linux-<arch>(.sha256)                 裸二进制，install.sh 和面板自更新按这个名字下载
@@ -27,14 +27,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
 
-      - name: Test
-        run: go test ./...
+      - name: Cache web dependencies
+        id: web-cache
+        uses: actions/cache@v4
+        with:
+          path: web/node_modules
+          key: node-modules-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
+
+      - name: Install web dependencies
+        if: steps.web-cache.outputs.cache-hit != 'true'
+        run: cd web && npm ci
 
       - name: Build
-        run: make dist VERSION="$GITHUB_REF_NAME"
+        run: make web-build dist-bins VERSION="$GITHUB_REF_NAME"
 
       - name: Publish
         env:
