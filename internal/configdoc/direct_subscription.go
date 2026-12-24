@@ -24,12 +24,13 @@ func StackDirectNodes(doc *Document) ([]sub.Node, error) {
 		directCount := 0
 		nameCounts := map[string]int{}
 		for _, upstream := range stack.Mihomo.Upstreams {
-			if upstream.IsEnabled() && upstream.Type == "raw" {
+			if upstream.IsEnabled() && (upstream.Type == "raw" || upstream.Type == "node") {
 				directCount++
 				nameCounts[upstream.Name]++
 			}
 		}
-		for _, provider := range stack.Mihomo.Providers {
+		providers := StackProviders(doc, stack)
+		for _, provider := range providers {
 			for _, dn := range provider.DirectNodes {
 				directCount++
 				nameCounts[dn.Name]++
@@ -48,10 +49,11 @@ func StackDirectNodes(doc *Document) ([]sub.Node, error) {
 				continue
 			}
 			for _, upstream := range stack.Mihomo.Upstreams {
-				if !upstream.IsEnabled() || upstream.Type != "raw" {
+				if !upstream.IsEnabled() || (upstream.Type != "raw" && upstream.Type != "node") {
 					continue
 				}
-				protocol, _ := upstream.Config.Get("type")
+				baseConfig := upstreamRawConfig(doc, upstream)
+				protocol, _ := baseConfig.Get("type")
 				remark, region, err := directSubscriptionName(doc, stack, user, protocol)
 				if err != nil {
 					return nil, err
@@ -61,14 +63,14 @@ func StackDirectNodes(doc *Document) ([]sub.Node, error) {
 				}
 				remark += suffix
 				id := stack.Name + ":direct:" + upstream.Name + ":" + name
-				config := DirectNodeConfig(stack, name, upstream)
+				config := DirectNodeConfigWithBase(stack, name, upstream, baseConfig)
 				node, err := (ManualNode{User: name, Remark: remark, Region: region, Config: config}).directNode(id, id)
 				if err != nil {
 					return nil, fmt.Errorf("stack %s upstream %s: %w", stack.Name, upstream.Name, err)
 				}
 				nodes = append(nodes, node)
 			}
-			for _, provider := range stack.Mihomo.Providers {
+			for _, provider := range providers {
 				for _, dn := range provider.DirectNodes {
 					protocol, _ := dn.Config.Get("type")
 					remark, region, err := directSubscriptionName(doc, stack, user, protocol)
@@ -151,10 +153,24 @@ func CheckDirectRawConfig(raw RawMapping) error {
 	return err
 }
 
+func upstreamRawConfig(doc *Document, upstream Upstream) RawMapping {
+	if upstream.Type == "node" && doc != nil {
+		if idx := doc.StandaloneNodeByName(upstream.Node); idx >= 0 {
+			return doc.StandaloneNodes[idx].Config
+		}
+	}
+	return upstream.Config
+}
+
 // DirectNodeConfig 生成用户直连 upstream 时下发的节点字段：复制上游配置，用该用户的覆盖整体替换同名顶层字段，
 // 最后删除服务器专用字段。不修改上游和覆盖本身。
 func DirectNodeConfig(stack Stack, user string, upstream Upstream) RawMapping {
-	config := upstream.Config.Clone()
+	return DirectNodeConfigWithBase(stack, user, upstream, upstream.Config)
+}
+
+// DirectNodeConfigWithBase 以给定的基础配置（来自内联 raw 或全局 StandaloneNode）合并用户覆盖并清理服务端字段。
+func DirectNodeConfigWithBase(stack Stack, user string, upstream Upstream, base RawMapping) RawMapping {
+	config := base.Clone()
 	if override := FindDirectOverride(stack, user, upstream.Name); override != nil {
 		config = mergeRawMapping(config, override.Config)
 	}
@@ -166,7 +182,7 @@ func DirectNodeConfig(stack Stack, user string, upstream Upstream) RawMapping {
 
 // validateDirectOverrides 校验覆盖引用的用户和上游，并确认合并后的节点仍能生成。
 // 上游自身无效时只报告上游错误，不重复归到覆盖上。
-func validateDirectOverrides(issues *Issues, path string, stack *Stack, directUsers map[string]bool) {
+func validateDirectOverrides(issues *Issues, doc *Document, path string, stack *Stack, directUsers map[string]bool) {
 	seen := map[string]bool{}
 	for index, override := range stack.DirectOverrides {
 		field := fmt.Sprintf("%s.direct_overrides[%d]", path, index)
@@ -179,8 +195,8 @@ func validateDirectOverrides(issues *Issues, path string, stack *Stack, directUs
 		if upstreamIndex < 0 {
 			issues.add(field+".upstream", "upstream does not exist: %s", override.Upstream)
 			valid = false
-		} else if stack.Mihomo.Upstreams[upstreamIndex].Type != "raw" {
-			issues.add(field+".upstream", "must reference an external (raw) upstream: %s", override.Upstream)
+		} else if stack.Mihomo.Upstreams[upstreamIndex].Type != "raw" && stack.Mihomo.Upstreams[upstreamIndex].Type != "node" {
+			issues.add(field+".upstream", "must reference a standalone node upstream: %s", override.Upstream)
 			valid = false
 		}
 		key := override.User + "\x00" + override.Upstream
@@ -204,10 +220,11 @@ func validateDirectOverrides(issues *Issues, path string, stack *Stack, directUs
 			continue
 		}
 		upstream := stack.Mihomo.Upstreams[upstreamIndex]
-		if checkDirectConfig(override.User, DirectNodeConfig(Stack{}, override.User, upstream)) != nil {
+		baseCfg := upstreamRawConfig(doc, upstream)
+		if checkDirectConfig(override.User, DirectNodeConfigWithBase(Stack{}, override.User, upstream, baseCfg)) != nil {
 			continue
 		}
-		if err := checkDirectConfig(override.User, DirectNodeConfig(*stack, override.User, upstream)); err != nil {
+		if err := checkDirectConfig(override.User, DirectNodeConfigWithBase(*stack, override.User, upstream, baseCfg)); err != nil {
 			issues.add(field+".config", "%s", err.Error())
 		}
 	}

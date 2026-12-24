@@ -17,26 +17,24 @@ import (
 // validateNativeProviderFilters uses the installed core for all regex syntax, without adding a different regex engine.
 func (s *Service) validateNativeProviderFilters(ctx context.Context, before, doc *configdoc.Document) configdoc.Issues {
 	var issues configdoc.Issues
-	for stackIndex, stack := range doc.Stacks {
-		for index, provider := range stack.Mihomo.Providers {
-			for field, pattern := range map[string]string{"filter": provider.Filter, "exclude_filter": provider.ExcludeFilter} {
-				if pattern == "" || unchangedProviderFilter(before, provider, field, pattern) {
-					continue
+	for index, provider := range doc.Providers {
+		for field, pattern := range map[string]string{"filter": provider.Filter, "exclude_filter": provider.ExcludeFilter} {
+			if pattern == "" || unchangedProviderFilter(before, provider, field, pattern) {
+				continue
+			}
+			// Use a dummy URL: validation must never fetch or expose real subscription credentials.
+			content, err := yaml.Marshal(map[string]any{"proxy-providers": map[string]any{"validation": map[string]any{
+				"type": "http", "url": "http://127.0.0.1:1/subscription", strings.ReplaceAll(field, "_", "-"): pattern,
+			}}})
+			if err == nil {
+				err = s.Checker.Check(ctx, units.Mihomo, "provider-filter-validation-"+configdoc.RandomToken(), content)
+			}
+			if err != nil {
+				message := "invalid regular expression or unsupported by the installed Mihomo version"
+				if errors.Is(err, runtime.ErrBinaryMissing) {
+					message = "install Mihomo before configuring regular expression filters"
 				}
-				// Use a dummy URL: validation must never fetch or expose real subscription credentials.
-				content, err := yaml.Marshal(map[string]any{"proxy-providers": map[string]any{"validation": map[string]any{
-					"type": "http", "url": "http://127.0.0.1:1/subscription", strings.ReplaceAll(field, "_", "-"): pattern,
-				}}})
-				if err == nil {
-					err = s.Checker.Check(ctx, units.Mihomo, "provider-filter-validation-"+configdoc.RandomToken(), content)
-				}
-				if err != nil {
-					message := "invalid regular expression or unsupported by the installed Mihomo version"
-					if errors.Is(err, runtime.ErrBinaryMissing) {
-						message = "install Mihomo before configuring regular expression filters"
-					}
-					issues = append(issues, configdoc.Issue{Path: fmt.Sprintf("stacks[%d].mihomo.providers[%d].%s", stackIndex, index, field), Message: message})
-				}
+				issues = append(issues, configdoc.Issue{Path: fmt.Sprintf("providers[%d].%s", index, field), Message: message})
 			}
 		}
 	}
@@ -45,12 +43,10 @@ func (s *Service) validateNativeProviderFilters(ctx context.Context, before, doc
 
 // providerFiltersChanged identifies mutations that require an external check before committing.
 func providerFiltersChanged(before, doc *configdoc.Document) bool {
-	for _, stack := range doc.Stacks {
-		for _, provider := range stack.Mihomo.Providers {
-			if (provider.Filter != "" && !unchangedProviderFilter(before, provider, "filter", provider.Filter)) ||
-				(provider.ExcludeFilter != "" && !unchangedProviderFilter(before, provider, "exclude_filter", provider.ExcludeFilter)) {
-				return true
-			}
+	for _, provider := range doc.Providers {
+		if (provider.Filter != "" && !unchangedProviderFilter(before, provider, "filter", provider.Filter)) ||
+			(provider.ExcludeFilter != "" && !unchangedProviderFilter(before, provider, "exclude_filter", provider.ExcludeFilter)) {
+			return true
 		}
 	}
 	return false
@@ -61,14 +57,12 @@ func unchangedProviderFilter(before *configdoc.Document, source configdoc.Provid
 	if source.ID == 0 {
 		return false
 	}
-	for _, stack := range before.Stacks {
-		for _, previous := range stack.Mihomo.Providers {
-			if source.ID == previous.ID {
-				if field == "filter" {
-					return previous.Filter == pattern
-				}
-				return previous.ExcludeFilter == pattern
+	for _, previous := range before.Providers {
+		if source.ID == previous.ID {
+			if field == "filter" {
+				return previous.Filter == pattern
 			}
+			return previous.ExcludeFilter == pattern
 		}
 	}
 	return false

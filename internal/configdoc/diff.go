@@ -8,7 +8,7 @@ import (
 
 // DiffEntry 是两个版本之间一个实体的变化。
 type DiffEntry struct {
-	Kind   string        `json:"kind" enum:"settings,user,stack,remote_host,manual_node,remote_source,templates,safekeep"`
+	Kind   string        `json:"kind" enum:"settings,user,stack,remote_host,standalone_node,provider,manual_node,remote_source,templates,safekeep"`
 	Name   string        `json:"name"`
 	Change string        `json:"change" enum:"added,removed,modified"`
 	Fields []FieldChange `json:"fields"`
@@ -50,6 +50,32 @@ func Diff(from, to *Document) []DiffEntry {
 		},
 		func(i int) (int64, string, any) {
 			return to.RemoteHosts[i].ID, to.RemoteHosts[i].Name, withoutRemoteHostIDs(to.RemoteHosts[i])
+		})...)
+	entries = append(entries, diffEntities("standalone_node", len(from.StandaloneNodes), len(to.StandaloneNodes),
+		func(i int) (int64, string, any) {
+			n := from.StandaloneNodes[i]
+			id := n.ID
+			n.ID = 0
+			return id, n.Name, n
+		},
+		func(i int) (int64, string, any) {
+			n := to.StandaloneNodes[i]
+			id := n.ID
+			n.ID = 0
+			return id, n.Name, n
+		})...)
+	entries = append(entries, diffEntities("provider", len(from.Providers), len(to.Providers),
+		func(i int) (int64, string, any) {
+			p := from.Providers[i]
+			id := p.ID
+			p.ID = 0
+			return id, p.Name, p
+		},
+		func(i int) (int64, string, any) {
+			p := to.Providers[i]
+			id := p.ID
+			p.ID = 0
+			return id, p.Name, p
 		})...)
 	nodeName := func(n ManualNode) string { return n.User + " / " + n.Remark }
 	entries = append(entries, diffEntities("manual_node", len(from.ManualNodes), len(to.ManualNodes),

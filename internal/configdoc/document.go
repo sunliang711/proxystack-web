@@ -38,9 +38,11 @@ type Document struct {
 	Secrets    string      `json:"secrets,omitempty" yaml:"secrets,omitempty"`
 	Encryption *Encryption `json:"encryption,omitempty" yaml:"encryption,omitempty"`
 	Settings   *Settings   `json:"settings,omitempty" yaml:"settings,omitempty"`
-	Users       []User       `json:"users,omitempty" yaml:"users,omitempty"`
-	Stacks      []Stack      `json:"stacks,omitempty" yaml:"stacks,omitempty"`
-	RemoteHosts []RemoteHost `json:"remote_hosts,omitempty" yaml:"remote_hosts,omitempty"`
+	Users           []User           `json:"users,omitempty" yaml:"users,omitempty"`
+	Stacks          []Stack          `json:"stacks,omitempty" yaml:"stacks,omitempty"`
+	RemoteHosts     []RemoteHost     `json:"remote_hosts,omitempty" yaml:"remote_hosts,omitempty"`
+	StandaloneNodes []StandaloneNode `json:"standalone_nodes,omitempty" yaml:"standalone_nodes,omitempty"`
+	Providers       []Provider       `json:"providers,omitempty" yaml:"providers,omitempty"`
 	// ManualNodes 是手工添加的订阅节点。
 	ManualNodes []ManualNode `json:"manual_nodes,omitempty" yaml:"manual_nodes,omitempty"`
 	// RemoteSources 是从其他实例拉取节点的远端节点源。
@@ -545,6 +547,7 @@ type Mihomo struct {
 	Socks            Listener   `json:"socks" yaml:"socks"`
 	HTTP             Listener   `json:"http" yaml:"http"`
 	Upstreams        []Upstream `json:"upstreams" yaml:"upstreams"`
+	ProviderRefs     []string   `json:"provider_refs,omitempty" yaml:"provider_refs,omitempty"`
 	Providers        []Provider `json:"providers,omitempty" yaml:"providers,omitempty"`
 	Groups           []Group    `json:"groups" yaml:"groups"`
 	Rules            Rules      `json:"rules" yaml:"rules"`
@@ -578,19 +581,32 @@ type Upstream struct {
 	ID           int64      `json:"id,omitempty" yaml:"-"`
 	Enabled      *bool      `json:"enabled" yaml:"enabled,omitempty" required:"false" doc:"是否启用；缺省为 true"`
 	Name         string     `json:"name" yaml:"name"`
-	Type         string     `json:"type" yaml:"type" enum:"raw,xray-inbound,xray-socks5,remote-host"`
+	Type         string     `json:"type" yaml:"type" enum:"node,raw,xray-inbound,xray-socks5,remote-host"`
+	Node         string     `json:"node,omitempty" yaml:"node,omitempty" doc:"node 类型的目标独立节点名"`
 	Stack        string     `json:"stack" yaml:"stack,omitempty" doc:"引用类型的目标 stack"`
 	Inbound      string     `json:"inbound" yaml:"inbound,omitempty" doc:"引用类型的目标 Xray 入站；xray-socks5 仅支持 SOCKS5"`
 	RemoteHost   string     `json:"remote_host,omitempty" yaml:"remote_host,omitempty" doc:"remote-host 类型的目标远端主机名"`
 	RemoteClient string     `json:"remote_client,omitempty" yaml:"remote_client,omitempty" doc:"remote-host 类型的独立客户端 email；与 User 二选一"`
 	User         string     `json:"user,omitempty" yaml:"user,omitempty" doc:"VMess/VLESS/Shadowsocks 引用使用的入站用户"`
 	Profile      string     `json:"profile,omitempty" yaml:"profile,omitempty" doc:"引用用户的档案；空表示 default"`
-	Config       RawMapping `json:"config" yaml:"config,omitempty" doc:"type=raw 时的 mihomo 节点字段"`
+	Config       RawMapping `json:"config" yaml:"config,omitempty" required:"false" doc:"兼容旧格式 type=raw 时的 mihomo 节点字段"`
+}
+
+// StandaloneNode 是可被多个 Stack Mihomo 上游引用的全局独立代理节点。
+type StandaloneNode struct {
+	ID     int64      `json:"id,omitempty" yaml:"-"`
+	Name   string     `json:"name" yaml:"name"`
+	Config RawMapping `json:"config" yaml:"config"`
 }
 
 // IsEnabled 返回上游是否启用；未显式指定时视为启用。
 func (u Upstream) IsEnabled() bool {
 	return u.Enabled == nil || *u.Enabled
+}
+
+// IsStandaloneNodeReference 判断上游是否引用了全局独立节点。
+func (u Upstream) IsStandaloneNodeReference() bool {
+	return u.Type == "node"
 }
 
 // IsInboundReference identifies both generic references and legacy SOCKS5 references.
@@ -665,6 +681,46 @@ func (d *Document) RemoteHostByName(name string) int {
 func (d *Document) RemoteHostByID(id int64) int {
 	for index := range d.RemoteHosts {
 		if d.RemoteHosts[index].ID == id {
+			return index
+		}
+	}
+	return -1
+}
+
+// StandaloneNodeByName 返回同名独立节点的下标，不存在时返回 -1。
+func (d *Document) StandaloneNodeByName(name string) int {
+	for index := range d.StandaloneNodes {
+		if d.StandaloneNodes[index].Name == name {
+			return index
+		}
+	}
+	return -1
+}
+
+// StandaloneNodeByID 返回指定 ID 独立节点的下标，不存在时返回 -1。
+func (d *Document) StandaloneNodeByID(id int64) int {
+	for index := range d.StandaloneNodes {
+		if d.StandaloneNodes[index].ID == id {
+			return index
+		}
+	}
+	return -1
+}
+
+// ProviderByName 返回同名订阅来源的下标，不存在时返回 -1。
+func (d *Document) ProviderByName(name string) int {
+	for index := range d.Providers {
+		if d.Providers[index].Name == name {
+			return index
+		}
+	}
+	return -1
+}
+
+// ProviderByID 返回指定 ID 订阅来源的下标，不存在时返回 -1。
+func (d *Document) ProviderByID(id int64) int {
+	for index := range d.Providers {
+		if d.Providers[index].ID == id {
 			return index
 		}
 	}

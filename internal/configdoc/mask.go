@@ -201,3 +201,47 @@ func UnmaskRemoteHost(host *RemoteHost, old *RemoteHost) {
 	}
 	unmask(&host.RealityPrivateKey, old.RealityPrivateKey, true)
 }
+
+// MaskProvider 遮蔽全局订阅来源的 URL 与直连节点缓存凭据。
+func MaskProvider(provider *Provider) {
+	mask(&provider.URL)
+	for index := range provider.DirectNodes {
+		provider.DirectNodes[index].Config = RawMapping{}
+		provider.DirectNodes[index].EncryptedConfig = ""
+	}
+}
+
+// UnmaskProvider 把仍为占位的订阅 URL 与未重新解析的直连节点配置恢复为原值。
+func UnmaskProvider(provider *Provider, old *Provider) {
+	if old == nil {
+		unmask(&provider.URL, "", false)
+		return
+	}
+	unmask(&provider.URL, old.URL, true)
+	for index := range provider.DirectNodes {
+		dn := &provider.DirectNodes[index]
+		if !dn.Config.IsZero() {
+			continue
+		}
+		for _, prev := range old.DirectNodes {
+			if prev.Name == dn.Name && !prev.Config.IsZero() {
+				dn.Config = prev.Config.Clone()
+				break
+			}
+		}
+	}
+}
+
+// MaskStandaloneNode 遮蔽独立节点配置中的敏感凭据字段（uuid、password、密钥等）。
+func MaskStandaloneNode(node *StandaloneNode) {
+	maskNodeSecretsYAML(node.Config.Node, MaskedValue)
+}
+
+// UnmaskStandaloneNode 把仍为占位的独立节点凭据字段从 old 中恢复为原值。
+func UnmaskStandaloneNode(node *StandaloneNode, old *StandaloneNode) {
+	if old == nil {
+		unmaskNodeSecretsYAML(node.Config.Node, nil)
+		return
+	}
+	unmaskNodeSecretsYAML(node.Config.Node, old.Config.Node)
+}

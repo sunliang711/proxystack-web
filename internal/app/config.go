@@ -79,7 +79,7 @@ func (e *ValidationError) Translate() []FieldIssue {
 	return append(out, global...)
 }
 
-var docIndexPattern = regexp.MustCompile(`^(stacks|users|remote_hosts)\[(\d+)\]`)
+var docIndexPattern = regexp.MustCompile(`^(stacks|users|remote_hosts|standalone_nodes|providers)\[(\d+)\]`)
 
 // describePath 把 stacks[1].xray... 写成 stack usa1 › xray...，便于在表单顶部阅读。
 func describePath(doc *configdoc.Document, path string) string {
@@ -102,6 +102,14 @@ func describePath(doc *configdoc.Document, path string) string {
 	case "remote_hosts":
 		if index < len(doc.RemoteHosts) {
 			name = "remote host " + doc.RemoteHosts[index].Name
+		}
+	case "standalone_nodes":
+		if index < len(doc.StandaloneNodes) {
+			name = "standalone node " + doc.StandaloneNodes[index].Name
+		}
+	case "providers":
+		if index < len(doc.Providers) {
+			name = "provider " + doc.Providers[index].Name
 		}
 	}
 	if rest == "" {
@@ -423,17 +431,6 @@ func remarkConflictError(doc *configdoc.Document, stack *configdoc.Stack) error 
 
 // UpdateStack 保存整个 stack。按子项 ID 识别改名，同步其他 stack 中的引用和本 stack 内的代理组、规则。
 func (s *Service) UpdateStack(ctx context.Context, actor Actor, id int64, stack configdoc.Stack) (*configdoc.Stack, error) {
-	oldDoc, err := s.LoadConfig(ctx)
-	if err != nil {
-		return nil, err
-	}
-	oldIndex := oldDoc.StackByID(id)
-	if oldIndex < 0 {
-		return nil, ErrNotFound
-	}
-	if err := s.resolveProviderDirectNodes(ctx, id, &stack, &oldDoc.Stacks[oldIndex]); err != nil {
-		return nil, err
-	}
 	change := &ConfigChange{Action: ActionConfigStack}
 	var index int
 	doc, err := s.mutateConfig(ctx, actor, change, func(doc *configdoc.Document) error {
@@ -442,24 +439,8 @@ func (s *Service) UpdateStack(ctx context.Context, actor Actor, id int64, stack 
 			return ErrNotFound
 		}
 		old := doc.Stacks[index]
-		for _, provider := range stack.Mihomo.Providers {
-			if provider.ID != 0 && !slices.ContainsFunc(old.Mihomo.Providers, func(p configdoc.Provider) bool { return p.ID == provider.ID }) {
-				return &FieldError{Field: "mihomo.providers", Message: "provider ID does not belong to this stack"}
-			}
-		}
 		stack.ID = id
 		configdoc.UnmaskStack(&stack, &old)
-		for pIdx := range stack.Mihomo.Providers {
-			for dnIdx := range stack.Mihomo.Providers[pIdx].DirectNodes {
-				dn := &stack.Mihomo.Providers[pIdx].DirectNodes[dnIdx]
-				if dn.Config.IsZero() {
-					return &FieldError{
-						Field:   fmt.Sprintf("mihomo.providers[%d].direct_nodes[%d]", pIdx, dnIdx),
-						Message: fmt.Sprintf("node %q is no longer available; refresh the node list", dn.Name),
-					}
-				}
-			}
-		}
 		change.Object, change.Summary, change.Scope = "stack:"+stack.Name, "修改 stack "+stack.Name, fmt.Sprintf("stacks[%d]", index)
 		for _, oldInbound := range old.Xray.Inbounds {
 			for _, inbound := range stack.Xray.Inbounds {
@@ -470,7 +451,6 @@ func (s *Service) UpdateStack(ctx context.Context, actor Actor, id int64, stack 
 		}
 		configdoc.RenameStack(doc, old.Name, stack.Name)
 		configdoc.RenameStackRemarks(&stack, old.Name, stack.Name)
-		configdoc.RenameProviderReferences(&stack, old)
 		renameTargets(&stack, old)
 		doc.Stacks[index] = stack
 		return nil

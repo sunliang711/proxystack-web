@@ -251,6 +251,38 @@ func LoadDocument(ctx context.Context, q *dbq.Queries) (*configdoc.Document, err
 		remoteHostNames[host.ID] = host.Name
 	}
 
+	standaloneRows, err := q.ListStandaloneNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	standaloneNodeNames := map[int64]string{}
+	for _, row := range standaloneRows {
+		node := configdoc.StandaloneNode{ID: row.ID, Name: row.Name}
+		if row.Config != "" {
+			if err := node.Config.UnmarshalJSON([]byte(row.Config)); err != nil {
+				return nil, fmt.Errorf("standalone node %d is corrupt: %w", row.ID, err)
+			}
+		}
+		standaloneNodeNames[row.ID] = row.Name
+		doc.StandaloneNodes = append(doc.StandaloneNodes, node)
+	}
+
+	providerRows, err := q.ListProviders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	providerNames := map[int64]string{}
+	for _, row := range providerRows {
+		var provider configdoc.Provider
+		if err := json.Unmarshal([]byte(row.Config), &provider); err != nil {
+			return nil, fmt.Errorf("provider %d is corrupt: %w", row.ID, err)
+		}
+		provider.ID = row.ID
+		provider.Name = row.Name
+		providerNames[row.ID] = row.Name
+		doc.Providers = append(doc.Providers, provider)
+	}
+
 	upstreams, err := q.ListMihomoUpstreams(ctx)
 	if err != nil {
 		return nil, err
@@ -266,6 +298,13 @@ func LoadDocument(ctx context.Context, q *dbq.Queries) (*configdoc.Document, err
 			target := &doc.Stacks[pos.stack]
 			upstream.Stack = target.Name
 			upstream.Inbound = target.Xray.Inbounds[pos.inbound].Name
+		}
+		if row.RefNodeID.Valid {
+			name, ok := standaloneNodeNames[row.RefNodeID.Int64]
+			if !ok {
+				return nil, fmt.Errorf("upstream %d references a missing standalone node", row.ID)
+			}
+			upstream.Node = name
 		}
 		if row.RefRemoteHostID.Valid {
 			name, ok := remoteHostNames[row.RefRemoteHostID.Int64]
@@ -297,18 +336,17 @@ func LoadDocument(ctx context.Context, q *dbq.Queries) (*configdoc.Document, err
 		stack.Mihomo.Upstreams = append(stack.Mihomo.Upstreams, upstream)
 	}
 
-	providers, err := q.ListMihomoProviders(ctx)
+	stackProviderRows, err := q.ListStackProviders(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range providers {
-		var provider configdoc.Provider
-		if err := json.Unmarshal([]byte(row.Config), &provider); err != nil {
-			return nil, fmt.Errorf("provider %d is corrupt: %w", row.ID, err)
+	for _, row := range stackProviderRows {
+		name, ok := providerNames[row.ProviderID]
+		if !ok {
+			return nil, fmt.Errorf("stack provider %d references a missing provider", row.ProviderID)
 		}
-		provider.ID = row.ID
 		stack := &doc.Stacks[stackIndex[row.StackID]]
-		stack.Mihomo.Providers = append(stack.Mihomo.Providers, provider)
+		stack.Mihomo.ProviderRefs = append(stack.Mihomo.ProviderRefs, name)
 	}
 
 	groups, err := q.ListMihomoGroups(ctx)
@@ -474,18 +512,59 @@ func SaveDocument(ctx context.Context, q *dbq.Queries, doc *configdoc.Document) 
 		}
 	}
 	providerIDs := []int64{}
-	for _, stack := range doc.Stacks {
-		for _, provider := range stack.Mihomo.Providers {
-			if provider.ID != 0 {
-				providerIDs = append(providerIDs, provider.ID)
+	for _, provider := range doc.Providers {
+		if provider.ID != 0 {
+			providerIDs = append(providerIDs, provider.ID)
+		}
+	}
+	if err := deleteExcept(ctx, providerIDs, q.DeleteProvidersExcept, q.DeleteAllProviders); err != nil {
+		return err
+	}
+	existingProviders, err := q.ListProviders(ctx)
+	if err != nil {
+		return err
+	}
+	providerNameByID := make(map[int64]string, len(existingProviders))
+	for _, row := range existingProviders {
+		providerNameByID[row.ID] = row.Name
+	}
+	for _, provider := range doc.Providers {
+		if provider.ID != 0 {
+			if curName, ok := providerNameByID[provider.ID]; ok && curName != provider.Name {
+				if err := q.ParkProviderName(ctx, provider.ID); err != nil {
+					return fmt.Errorf("park provider %s: %w", curName, err)
+				}
 			}
 		}
 	}
-	if err := deleteExcept(ctx, providerIDs, q.DeleteMihomoProvidersExcept, q.DeleteAllMihomoProviders); err != nil {
+	standaloneNodeIDs := make([]int64, 0, len(doc.StandaloneNodes))
+	for _, node := range doc.StandaloneNodes {
+		if node.ID != 0 {
+			standaloneNodeIDs = append(standaloneNodeIDs, node.ID)
+		}
+	}
+	if err := deleteExcept(ctx, standaloneNodeIDs, q.DeleteStandaloneNodesExcept, q.DeleteAllStandaloneNodes); err != nil {
 		return err
 	}
+	existingNodes, err := q.ListStandaloneNodes(ctx)
+	if err != nil {
+		return err
+	}
+	nodeNameByID := make(map[int64]string, len(existingNodes))
+	for _, row := range existingNodes {
+		nodeNameByID[row.ID] = row.Name
+	}
+	for _, node := range doc.StandaloneNodes {
+		if node.ID != 0 {
+			if curName, ok := nodeNameByID[node.ID]; ok && curName != node.Name {
+				if err := q.ParkStandaloneNodeName(ctx, node.ID); err != nil {
+					return fmt.Errorf("park standalone node %s: %w", curName, err)
+				}
+			}
+		}
+	}
 	for _, clear := range []func(context.Context) error{
-		q.DeleteStackDirectUsers, q.DeleteStackDirectOverrides,
+		q.DeleteStackDirectUsers, q.DeleteStackDirectOverrides, q.DeleteStackProviders,
 		q.DeleteUserPausedStacks, q.DeleteManualNodes, q.DeleteMihomoUpstreams, q.DeleteMihomoGroups, q.DeleteMihomoListeners,
 		q.DeleteInboundUserRefs, q.DeleteInbounds, q.DeleteUserProfiles,
 		q.DeleteRemoteHostUsers, q.DeleteRemoteHostClients,
@@ -556,6 +635,42 @@ func SaveDocument(ctx context.Context, q *dbq.Queries, doc *configdoc.Document) 
 		}
 	}
 
+	standaloneNodeIDByName := map[string]int64{}
+	for position := range doc.StandaloneNodes {
+		node := &doc.StandaloneNodes[position]
+		cfg, err := node.Config.MarshalJSON()
+		if err != nil {
+			return err
+		}
+		id, err := q.UpsertStandaloneNode(ctx, dbq.UpsertStandaloneNodeParams{
+			NULLIF: node.ID, Position: int64(position), Name: node.Name, Config: string(cfg),
+		})
+		if err != nil {
+			return fmt.Errorf("save standalone node %s: %w", node.Name, err)
+		}
+		node.ID = id
+		standaloneNodeIDByName[node.Name] = id
+	}
+
+	providerIDByName := map[string]int64{}
+	for position := range doc.Providers {
+		provider := &doc.Providers[position]
+		stored := *provider
+		stored.ID = 0
+		data, err := json.Marshal(stored)
+		if err != nil {
+			return err
+		}
+		id, err := q.UpsertProvider(ctx, dbq.UpsertProviderParams{
+			NULLIF: provider.ID, Position: int64(position), Name: provider.Name, Config: string(data),
+		})
+		if err != nil {
+			return fmt.Errorf("save provider %s: %w", provider.Name, err)
+		}
+		provider.ID = id
+		providerIDByName[provider.Name] = id
+	}
+
 	inboundIDs := map[string]int64{}
 	for index := range doc.Stacks {
 		stack := &doc.Stacks[index]
@@ -586,19 +701,16 @@ func SaveDocument(ctx context.Context, q *dbq.Queries, doc *configdoc.Document) 
 			return fmt.Errorf("save stack %s: %w", stack.Name, err)
 		}
 		stack.ID = id
-		for position := range stack.Mihomo.Providers {
-			provider := &stack.Mihomo.Providers[position]
-			stored := *provider
-			stored.ID = 0
-			data, err := json.Marshal(stored)
-			if err != nil {
+		for position, ref := range stack.Mihomo.ProviderRefs {
+			providerID, ok := providerIDByName[ref]
+			if !ok {
+				return fmt.Errorf("stack %s references a missing provider: %s", stack.Name, ref)
+			}
+			if err := q.InsertStackProvider(ctx, dbq.InsertStackProviderParams{
+				StackID: id, Position: int64(position), ProviderID: providerID,
+			}); err != nil {
 				return err
 			}
-			providerID, err := q.UpsertMihomoProvider(ctx, dbq.UpsertMihomoProviderParams{NULLIF: provider.ID, StackID: id, Position: int64(position), Config: string(data)})
-			if err != nil {
-				return err
-			}
-			provider.ID = providerID
 		}
 		for position, user := range stack.DirectUsers {
 			userID, ok := userIDByName[user]
@@ -743,11 +855,18 @@ func SaveDocument(ctx context.Context, q *dbq.Queries, doc *configdoc.Document) 
 		for position := range stack.Mihomo.Upstreams {
 			upstream := &stack.Mihomo.Upstreams[position]
 			refInbound := sql.NullInt64{}
+			refNode := sql.NullInt64{}
 			refRemoteHost := sql.NullInt64{}
 			refRemoteClient := ""
 			refUser, refProfile := sql.NullInt64{}, sql.NullInt64{}
 			rawConfig := ""
 			switch upstream.Type {
+			case "node":
+				nodeID, ok := standaloneNodeIDByName[upstream.Node]
+				if !ok {
+					return fmt.Errorf("upstream %s.%s references a missing standalone node: %s", stack.Name, upstream.Name, upstream.Node)
+				}
+				refNode = sql.NullInt64{Int64: nodeID, Valid: true}
 			case "xray-socks5", "xray-inbound":
 				// Keep the caller's document consistent with NULL default-profile references.
 				if upstream.Profile == configdoc.DefaultProfile {
@@ -808,6 +927,7 @@ func SaveDocument(ctx context.Context, q *dbq.Queries, doc *configdoc.Document) 
 				Type: upstream.Type, RefInboundID: refInbound, RawConfig: rawConfig,
 				RefUserID: refUser, RefProfileID: refProfile,
 				RefRemoteHostID: refRemoteHost, RefRemoteClientEmail: refRemoteClient,
+				RefNodeID: refNode,
 			})
 			if err != nil {
 				return err

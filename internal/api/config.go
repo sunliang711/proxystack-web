@@ -103,11 +103,12 @@ type OutboundSummary struct {
 	Target string `json:"target" doc:"外部代理的 server:port，其他类型为空"`
 }
 
-// UpstreamSummary 是 mihomo 上游的去向：外部节点给出协议和地址，引用其他 stack 时给出 stack 和入站名。
+// UpstreamSummary 是 mihomo 上游的去向：独立节点给出节点名及协议地址，远端主机给出主机名与协议地址，引用其他 stack 时给出 stack 和入站名。
 type UpstreamSummary struct {
 	Name         string `json:"name"`
 	Enabled      bool   `json:"enabled"`
-	Type         string `json:"type" enum:"raw,xray-inbound,xray-socks5,remote-host"`
+	Type         string `json:"type" enum:"node,raw,xray-inbound,xray-socks5,remote-host"`
+	Node         string `json:"node,omitempty"`
 	Stack        string `json:"stack"`
 	Inbound      string `json:"inbound"`
 	RemoteHost   string `json:"remote_host,omitempty"`
@@ -622,10 +623,14 @@ func summarizeStack(doc *configdoc.Document, stack configdoc.Stack) StackSummary
 	for _, upstream := range stack.Mihomo.Upstreams {
 		item := UpstreamSummary{
 			Name: upstream.Name, Enabled: upstream.IsEnabled(), Type: upstream.Type,
-			Stack: upstream.Stack, Inbound: upstream.Inbound,
+			Node: upstream.Node, Stack: upstream.Stack, Inbound: upstream.Inbound,
 			RemoteHost: upstream.RemoteHost, RemoteClient: upstream.RemoteClient, User: upstream.User,
 		}
-		if upstream.Type == "raw" {
+		if upstream.Type == "node" && doc != nil {
+			if idx := doc.StandaloneNodeByName(upstream.Node); idx >= 0 {
+				item.Protocol, item.Server = rawEndpoint(doc.StandaloneNodes[idx].Config)
+			}
+		} else if upstream.Type == "raw" {
 			item.Protocol, item.Server = rawEndpoint(upstream.Config)
 		} else if upstream.Type == "remote-host" && doc != nil {
 			if idx := doc.RemoteHostByName(upstream.RemoteHost); idx >= 0 {
@@ -642,7 +647,7 @@ func summarizeStack(doc *configdoc.Document, stack configdoc.Stack) StackSummary
 		}
 		summary.Upstreams = append(summary.Upstreams, item)
 	}
-	for _, provider := range stack.Mihomo.Providers {
+	for _, provider := range configdoc.StackProviders(doc, stack) {
 		summary.Providers = append(summary.Providers, provider.Name)
 	}
 	for _, inbound := range stack.Xray.Inbounds {

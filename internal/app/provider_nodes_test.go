@@ -35,10 +35,13 @@ func TestProviderNodeDetails(t *testing.T) {
 	require.NoError(t, err)
 	stack.Mihomo.ControllerPort, err = strconv.Atoi(port)
 	require.NoError(t, err)
-	stack.Mihomo.Providers = []configdoc.Provider{{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600}}
-	saved, err := h.svc.UpdateStack(ctx, h.actor, stack.ID, stack)
+	pView, err := h.svc.CreateProvider(ctx, h.actor, configdoc.Provider{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600})
 	require.NoError(t, err)
-	source := saved.Mihomo.Providers[0]
+	stack.Mihomo.ProviderRefs = []string{"airport"}
+	_, err = h.svc.UpdateStack(ctx, h.actor, stack.ID, stack)
+	require.NoError(t, err)
+	source := pView.Provider
+	source.URL = "https://example.com/sub"
 	name = source.RuntimeName()
 	task, err := h.svc.Apply(ctx, h.actor, nil)
 	require.NoError(t, err)
@@ -64,8 +67,9 @@ func TestProviderNodeDetails(t *testing.T) {
   - {name: JP-excluded, type: socks5, server: excluded.example.com, port: 1080}
 `), 0o600))
 	// Saving a new URL without applying it must not select another cache.
-	saved.Mihomo.Providers[0].URL = "https://example.com/pending-subscription"
-	_, err = h.svc.UpdateStack(ctx, h.actor, saved.ID, *saved)
+	pendingSource := source
+	pendingSource.URL = "https://example.com/pending-subscription"
+	_, err = h.svc.UpdateProvider(ctx, h.actor, source.ID, pendingSource)
 	require.NoError(t, err)
 	nodes, err := h.svc.ListProviderNodes(ctx, stack.ID, source.ID)
 	require.NoError(t, err)
@@ -142,10 +146,13 @@ func TestProviderDirectNodeSelectionAndSync(t *testing.T) {
 	stack.Mihomo.ControllerPort, err = strconv.Atoi(port)
 	require.NoError(t, err)
 	stack.DirectUsers = []string{doc.Users[0].Name}
-	stack.Mihomo.Providers = []configdoc.Provider{{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600}}
+	pView, err := h.svc.CreateProvider(ctx, h.actor, configdoc.Provider{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600})
+	require.NoError(t, err)
+	stack.Mihomo.ProviderRefs = []string{"airport"}
 	saved, err := h.svc.UpdateStack(ctx, h.actor, stack.ID, stack)
 	require.NoError(t, err)
-	source := saved.Mihomo.Providers[0]
+	source := pView.Provider
+	source.URL = "https://example.com/sub"
 	name = source.RuntimeName()
 	task, err := h.svc.Apply(ctx, h.actor, nil)
 	require.NoError(t, err)
@@ -156,59 +163,64 @@ func TestProviderDirectNodeSelectionAndSync(t *testing.T) {
 	require.NoError(t, os.WriteFile(cachePath, []byte(cacheYAML), 0o600))
 
 	// Selecting an unavailable node is rejected.
-	bad := saved.Clone()
-	bad.Mihomo.Providers[0].DirectNodes = []configdoc.ProviderDirectNode{{Name: "Missing-node"}}
-	_, err = h.svc.UpdateStack(ctx, h.actor, bad.ID, bad)
+	bad := source
+	bad.DirectNodes = []configdoc.ProviderDirectNode{{Name: "Missing-node"}}
+	_, err = h.svc.UpdateProvider(ctx, h.actor, source.ID, bad)
 	require.Error(t, err)
 
-	// Selecting direct nodes on an unsaved provider (ID == 0) is rejected with FieldError.
-	unsaved := saved.Clone()
-	unsaved.Mihomo.Providers = append(unsaved.Mihomo.Providers, configdoc.Provider{
+	// Selecting direct nodes on a provider not referenced by any running stack is rejected with FieldError.
+	_, err = h.svc.CreateProvider(ctx, h.actor, configdoc.Provider{
 		Name: "new-sub", URL: "https://example.com/new", FetchMode: "direct", Interval: 3600,
 		DirectNodes: []configdoc.ProviderDirectNode{{Name: "HK-node"}},
 	})
-	_, err = h.svc.UpdateStack(ctx, h.actor, unsaved.ID, unsaved)
 	var fieldErr *app.FieldError
 	require.ErrorAs(t, err, &fieldErr)
 	require.Contains(t, fieldErr.Field, "direct_nodes")
 
 	// Selecting an active node resolves its config snapshot and delivers it in subscription preview.
-	saved.Mihomo.Providers[0].DirectNodes = []configdoc.ProviderDirectNode{{Name: "HK-node"}}
-	saved, err = h.svc.UpdateStack(ctx, h.actor, saved.ID, *saved)
+	source.DirectNodes = []configdoc.ProviderDirectNode{{Name: "HK-node"}}
+	updatedView, err := h.svc.UpdateProvider(ctx, h.actor, source.ID, source)
 	require.NoError(t, err)
-	require.False(t, saved.Mihomo.Providers[0].DirectNodes[0].Config.IsZero())
+	source = updatedView.Provider
+	loadedDoc, err := h.svc.LoadConfig(ctx)
+	require.NoError(t, err)
+	require.False(t, loadedDoc.Providers[loadedDoc.ProviderByID(source.ID)].DirectNodes[0].Config.IsZero())
 	subText, err := h.svc.PreviewSubscription(ctx, doc.Users[0].ID, "clash", nil)
 	require.NoError(t, err)
 	require.Contains(t, subText, "hk1.example.com")
 	require.Contains(t, subText, "33333333-3333-4333-8333-333333333333")
 
 	// Saving again with masked/empty Config preserves the existing snapshot without needing cache changes.
-	masked := saved.Clone()
-	configdoc.MaskStack(&masked)
-	saved, err = h.svc.UpdateStack(ctx, h.actor, masked.ID, masked)
+	masked := source
+	configdoc.MaskProvider(&masked)
+	updatedView, err = h.svc.UpdateProvider(ctx, h.actor, source.ID, masked)
 	require.NoError(t, err)
-	require.False(t, saved.Mihomo.Providers[0].DirectNodes[0].Config.IsZero())
+	loadedDoc, err = h.svc.LoadConfig(ctx)
+	require.NoError(t, err)
+	require.False(t, loadedDoc.Providers[loadedDoc.ProviderByID(source.ID)].DirectNodes[0].Config.IsZero())
 
 	// Modifying provider URL/filter without applying prevents selecting new direct nodes and skips stale sync.
-	pendingEdit := saved.Clone()
-	pendingEdit.Mihomo.Providers[0].URL = "https://example.com/sub-v2"
-	pendingEdit.Mihomo.Providers[0].DirectNodes = append(pendingEdit.Mihomo.Providers[0].DirectNodes, configdoc.ProviderDirectNode{Name: "SG-node"})
-	_, err = h.svc.UpdateStack(ctx, h.actor, pendingEdit.ID, pendingEdit)
+	pendingEdit := loadedDoc.Providers[loadedDoc.ProviderByID(source.ID)]
+	pendingEdit.URL = "https://example.com/sub-v2"
+	pendingEdit.DirectNodes = append(pendingEdit.DirectNodes, configdoc.ProviderDirectNode{Name: "SG-node"})
+	_, err = h.svc.UpdateProvider(ctx, h.actor, source.ID, pendingEdit)
 	require.ErrorAs(t, err, &fieldErr)
 	require.Contains(t, fieldErr.Message, "apply")
 
-	pendingURLOnly := saved.Clone()
-	pendingURLOnly.Mihomo.Providers[0].URL = "https://example.com/sub-v2"
-	_, err = h.svc.UpdateStack(ctx, h.actor, pendingURLOnly.ID, pendingURLOnly)
+	pendingURLOnly := loadedDoc.Providers[loadedDoc.ProviderByID(source.ID)]
+	pendingURLOnly.URL = "https://example.com/sub-v2"
+	_, err = h.svc.UpdateProvider(ctx, h.actor, source.ID, pendingURLOnly)
 	require.NoError(t, err)
 	require.NoError(t, h.svc.UpdateStackProvider(ctx, h.actor, stack.ID, source.ID))
 	reloadedPending, err := h.svc.LoadConfig(ctx)
 	require.NoError(t, err)
-	require.Len(t, reloadedPending.Stacks[reloadedPending.StackByID(stack.ID)].Mihomo.Providers[0].DirectNodes, 1)
+	require.Len(t, reloadedPending.Providers[reloadedPending.ProviderByID(source.ID)].DirectNodes, 1)
 
 	// Restore URL so applied == saved before testing normal sync.
-	saved, err = h.svc.UpdateStack(ctx, h.actor, saved.ID, *saved)
+	restored := loadedDoc.Providers[loadedDoc.ProviderByID(source.ID)]
+	_, err = h.svc.UpdateProvider(ctx, h.actor, source.ID, restored)
 	require.NoError(t, err)
+	_ = saved
 
 	// Upstream returning 0 proxies preserves existing DirectNodes rather than wiping them.
 	savedProxies := activeProxies
@@ -217,7 +229,7 @@ func TestProviderDirectNodeSelectionAndSync(t *testing.T) {
 	require.NoError(t, h.svc.UpdateStackProvider(ctx, h.actor, stack.ID, source.ID))
 	reloadedEmpty, err := h.svc.LoadConfig(ctx)
 	require.NoError(t, err)
-	require.Len(t, reloadedEmpty.Stacks[reloadedEmpty.StackByID(stack.ID)].Mihomo.Providers[0].DirectNodes, 1)
+	require.Len(t, reloadedEmpty.Providers[reloadedEmpty.ProviderByID(source.ID)].DirectNodes, 1)
 	activeProxies = savedProxies
 
 	// Upstream refresh updates the node's config snapshot when credentials/server change.
@@ -257,8 +269,18 @@ func TestProviderDirectNodeSelectionAndSync(t *testing.T) {
 	require.NoError(t, h.svc.UpdateStackProvider(ctx, h.actor, stack.ID, source.ID))
 	reloaded, err := h.svc.LoadConfig(ctx)
 	require.NoError(t, err)
-	require.Empty(t, reloaded.Stacks[reloaded.StackByID(stack.ID)].Mihomo.Providers[0].DirectNodes)
+	require.Empty(t, reloaded.Providers[reloaded.ProviderByID(source.ID)].DirectNodes)
 	subText, err = h.svc.PreviewSubscription(ctx, doc.Users[0].ID, "clash", nil)
 	require.NoError(t, err)
 	require.NotContains(t, subText, "44444444-4444-4444-8444-444444444444")
+
+	// UpdateProviderDirectNodes preserves URL/interval while updating direct_nodes cleanly.
+	updatedView, err = h.svc.UpdateProviderDirectNodes(ctx, h.actor, source.ID, []configdoc.ProviderDirectNode{{Name: "SG-node"}})
+	require.NoError(t, err)
+	require.Len(t, updatedView.DirectNodes, 1)
+	require.Equal(t, "SG-node", updatedView.DirectNodes[0].Name)
+	reloaded, err = h.svc.LoadConfig(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "https://example.com/sub", reloaded.Providers[reloaded.ProviderByID(source.ID)].URL)
+	require.Equal(t, 3600, reloaded.Providers[reloaded.ProviderByID(source.ID)].Interval)
 }

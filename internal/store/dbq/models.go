@@ -206,14 +206,8 @@ type MihomoListener struct {
 	Accounts string `json:"accounts"`
 }
 
-type MihomoProvider struct {
-	ID       int64  `json:"id"`
-	StackID  int64  `json:"stack_id"`
-	Position int64  `json:"position"`
-	Config   string `json:"config"`
-}
-
 type MihomoProviderState struct {
+	StackID       int64  `json:"stack_id"`
 	ProviderID    int64  `json:"provider_id"`
 	ConfigHash    string `json:"config_hash"`
 	LastAttemptAt int64  `json:"last_attempt_at"`
@@ -234,6 +228,7 @@ type MihomoUpstream struct {
 	RefProfileID         sql.NullInt64 `json:"ref_profile_id"`
 	RefRemoteHostID      sql.NullInt64 `json:"ref_remote_host_id"`
 	RefRemoteClientEmail string        `json:"ref_remote_client_email"`
+	RefNodeID            sql.NullInt64 `json:"ref_node_id"`
 }
 
 type Notification struct {
@@ -252,6 +247,13 @@ type Notification struct {
 	StackID       int64  `json:"stack_id"`
 	StackName     string `json:"stack_name"`
 	Incident      int64  `json:"incident"`
+}
+
+type Provider struct {
+	ID       int64  `json:"id"`
+	Position int64  `json:"position"`
+	Name     string `json:"name"`
+	Config   string `json:"config"`
 }
 
 type RemoteHost struct {
@@ -419,6 +421,19 @@ type StackEgressHealth struct {
 	Ipv6         string `json:"ipv6"`
 	Ipv4Error    string `json:"ipv4_error"`
 	Ipv6Error    string `json:"ipv6_error"`
+}
+
+type StackProvider struct {
+	StackID    int64 `json:"stack_id"`
+	Position   int64 `json:"position"`
+	ProviderID int64 `json:"provider_id"`
+}
+
+type StandaloneNode struct {
+	ID       int64  `json:"id"`
+	Position int64  `json:"position"`
+	Name     string `json:"name"`
+	Config   string `json:"config"`
 }
 
 type SubTemplate struct {

@@ -96,6 +96,21 @@ type resolveRemoteHostUpstreamOutput struct {
 	}
 }
 
+type promoteRemoteHostUpstreamInput struct {
+	Body struct {
+		NameHint     string `json:"name_hint,omitempty"`
+		RemoteHost   string `json:"remote_host"`
+		User         string `json:"user,omitempty"`
+		Profile      string `json:"profile,omitempty"`
+		RemoteClient string `json:"remote_client,omitempty"`
+	}
+}
+
+type promoteRemoteHostUpstreamOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         app.StandaloneNodeView
+}
+
 func registerRemoteHosts(api huma.API, s *Server) {
 	reg := func(op huma.Operation) huma.Operation {
 		op.Tags = []string{"remote-hosts"}
@@ -234,7 +249,7 @@ func registerRemoteHosts(api huma.API, s *Server) {
 			}
 			return &remoteHostClientConfigOutput{CacheControl: "no-store", Body: *cfg}, nil
 		})
-	huma.Register(api, reg(huma.Operation{OperationID: "resolveRemoteHostUpstream", Method: http.MethodPost, Path: "/api/remote-hosts/resolve-upstream", Summary: "将远端主机上游解析为外部节点配置（记入审计日志）"}),
+	huma.Register(api, reg(huma.Operation{OperationID: "resolveRemoteHostUpstream", Method: http.MethodPost, Path: "/api/remote-hosts/resolve-upstream", Summary: "将远端主机上游解析为独立节点配置（记入审计日志）"}),
 		func(ctx context.Context, in *resolveRemoteHostUpstreamInput) (*resolveRemoteHostUpstreamOutput, error) {
 			cfg, err := s.svc.ResolveRemoteHostUpstreamConfig(ctx, actorFrom(ctx), configdoc.Upstream{
 				RemoteHost:   in.Body.RemoteHost,
@@ -248,5 +263,18 @@ func registerRemoteHosts(api huma.API, s *Server) {
 			out := &resolveRemoteHostUpstreamOutput{CacheControl: "no-store"}
 			out.Body.Config = cfg
 			return out, nil
+		})
+	huma.Register(api, reg(huma.Operation{OperationID: "promoteRemoteHostUpstream", Method: http.MethodPost, Path: "/api/remote-hosts/promote-upstream", Summary: "将远端主机上游创建为全局独立节点（记入审计日志）"}),
+		func(ctx context.Context, in *promoteRemoteHostUpstreamInput) (*promoteRemoteHostUpstreamOutput, error) {
+			view, err := s.svc.PromoteRemoteHostUpstream(ctx, actorFrom(ctx), in.Body.NameHint, configdoc.Upstream{
+				RemoteHost:   in.Body.RemoteHost,
+				User:         in.Body.User,
+				Profile:      in.Body.Profile,
+				RemoteClient: in.Body.RemoteClient,
+			})
+			if err != nil {
+				return nil, toHTTPError(err)
+			}
+			return &promoteRemoteHostUpstreamOutput{CacheControl: "no-store", Body: *view}, nil
 		})
 }

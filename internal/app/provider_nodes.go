@@ -42,6 +42,60 @@ type providerNodeSnapshot struct {
 	appliedCfg map[string]any
 }
 
+// ListGlobalProviderNodes 通过引用该订阅来源的运行中 Stack 读取节点概要。
+func (s *Service) ListGlobalProviderNodes(ctx context.Context, providerID int64) ([]ProviderNodeSummary, error) {
+	stackID, err := s.activeProviderStackID(ctx, providerID)
+	if err != nil {
+		return nil, err
+	}
+	return s.ListProviderNodes(ctx, stackID, providerID)
+}
+
+// GetGlobalProviderNodeDetails 通过引用该订阅来源的运行中 Stack 读取单节点详情。
+func (s *Service) GetGlobalProviderNodeDetails(ctx context.Context, actor Actor, providerID int64, key string, reveal bool) (*ProviderNodeDetails, error) {
+	stackID, err := s.activeProviderStackID(ctx, providerID)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetProviderNodeDetails(ctx, actor, stackID, providerID, key, reveal)
+}
+
+func (s *Service) activeProviderStackID(ctx context.Context, providerID int64) (int64, error) {
+	doc, err := s.LoadConfig(ctx)
+	if err != nil {
+		return 0, err
+	}
+	pIdx := doc.ProviderByID(providerID)
+	if pIdx < 0 {
+		return 0, ErrNotFound
+	}
+	providerName := doc.Providers[pIdx].Name
+	var fallbackStackID int64
+	for _, stack := range doc.Stacks {
+		if !stack.Enabled || !stack.Mihomo.Enabled || !slices.Contains(stack.Mihomo.ProviderRefs, providerName) {
+			continue
+		}
+		views, err := s.ListStackProviders(ctx, stack.ID)
+		if err != nil {
+			continue
+		}
+		for _, view := range views {
+			if view.ID == providerID && isActiveProviderView(stack, providerName, view) {
+				if !view.Pending {
+					return stack.ID, nil
+				}
+				if fallbackStackID == 0 {
+					fallbackStackID = stack.ID
+				}
+			}
+		}
+	}
+	if fallbackStackID != 0 {
+		return fallbackStackID, nil
+	}
+	return 0, &FieldError{Field: "provider", Message: "被启用的 Stack 引用后可查看实时节点"}
+}
+
 // ListProviderNodes loads server and port information only when the node browser requests it.
 func (s *Service) ListProviderNodes(ctx context.Context, stackID, providerID int64) ([]ProviderNodeSummary, error) {
 	snapshot, err := s.providerNodeSnapshot(ctx, stackID, providerID)
@@ -99,9 +153,10 @@ func (s *Service) providerNodeSnapshot(ctx context.Context, stackID, providerID 
 		return nil, err
 	}
 	var source *configdoc.Provider
-	for index := range stack.Mihomo.Providers {
-		if stack.Mihomo.Providers[index].ID == providerID {
-			source = &stack.Mihomo.Providers[index]
+	for _, p := range configdoc.StackProviders(doc, *stack) {
+		if p.ID == providerID {
+			copyP := p
+			source = &copyP
 			break
 		}
 	}
@@ -158,73 +213,63 @@ func rawMappingFromMap(raw map[string]any) (configdoc.RawMapping, error) {
 	return configdoc.RawMapping{Node: &node}, nil
 }
 
-// resolveProviderDirectNodes populates missing Config snapshots for newly selected provider direct nodes.
-func (s *Service) resolveProviderDirectNodes(ctx context.Context, stackID int64, stack *configdoc.Stack, oldStack *configdoc.Stack) error {
-	snapshots := map[int64]*providerNodeSnapshot{}
-	for pIdx := range stack.Mihomo.Providers {
-		provider := &stack.Mihomo.Providers[pIdx]
-		var prevProvider *configdoc.Provider
-		if oldStack != nil && provider.ID != 0 {
-			for oldIdx := range oldStack.Mihomo.Providers {
-				if oldStack.Mihomo.Providers[oldIdx].ID == provider.ID {
-					prevProvider = &oldStack.Mihomo.Providers[oldIdx]
-					break
-				}
-			}
+// resolveGlobalProviderDirectNodes populates missing Config snapshots for newly selected global provider direct nodes.
+func (s *Service) resolveGlobalProviderDirectNodes(ctx context.Context, doc *configdoc.Document, provider *configdoc.Provider, prevProvider *configdoc.Provider) error {
+	var snapshot *providerNodeSnapshot
+	for dnIdx := range provider.DirectNodes {
+		dn := &provider.DirectNodes[dnIdx]
+		if !dn.Config.IsZero() {
+			continue
 		}
-		for dnIdx := range provider.DirectNodes {
-			dn := &provider.DirectNodes[dnIdx]
-			if !dn.Config.IsZero() {
-				continue
-			}
-			if prevProvider != nil && slices.ContainsFunc(prevProvider.DirectNodes, func(prev configdoc.ProviderDirectNode) bool {
-				return prev.Name == dn.Name && !prev.Config.IsZero()
-			}) {
-				continue
-			}
-			field := fmt.Sprintf("mihomo.providers[%d].direct_nodes[%d]", pIdx, dnIdx)
-			if provider.ID == 0 {
-				return &FieldError{Field: field, Message: "save and apply this provider before selecting direct nodes"}
-			}
-			snapshot := snapshots[provider.ID]
-			if snapshot == nil {
-				var err error
-				snapshot, err = s.providerNodeSnapshot(ctx, stackID, provider.ID)
-				if err != nil {
-					if ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
-						return &FieldError{Field: field, Message: "provider is busy applying or updating; retry after it finishes"}
-					}
-					var fieldErr *FieldError
-					if errors.As(err, &fieldErr) {
-						return &FieldError{Field: field, Message: fieldErr.Message}
-					}
-					return err
-				}
-				snapshots[provider.ID] = snapshot
-			}
-			effective := *provider
-			if effective.URL == configdoc.MaskedValue && prevProvider != nil {
-				effective.URL = prevProvider.URL
-			}
-			if !providerMatchesApplied(effective, snapshot.appliedCfg) {
-				return &FieldError{Field: field, Message: "apply provider URL or filter changes before selecting new direct nodes"}
-			}
-			if !slices.ContainsFunc(snapshot.nodes, func(n ProviderNodeSummary) bool { return n.Key == dn.Name }) {
-				return &FieldError{Field: field, Message: fmt.Sprintf("node %q is no longer available; refresh the node list", dn.Name)}
-			}
-			rawCfg, exists := snapshot.configs[dn.Name]
-			if !exists {
-				return &FieldError{Field: field, Message: fmt.Sprintf("node %q is no longer available; refresh the node list", dn.Name)}
-			}
-			mapping, err := rawMappingFromMap(rawCfg)
+		if prevProvider != nil && slices.ContainsFunc(prevProvider.DirectNodes, func(prev configdoc.ProviderDirectNode) bool {
+			return prev.Name == dn.Name && !prev.Config.IsZero()
+		}) {
+			continue
+		}
+		field := fmt.Sprintf("direct_nodes[%d]", dnIdx)
+		if snapshot == nil {
+			stackID, err := s.activeProviderStackID(ctx, provider.ID)
 			if err != nil {
-				return &FieldError{Field: field, Message: err.Error()}
+				var fieldErr *FieldError
+				if errors.As(err, &fieldErr) {
+					return &FieldError{Field: field, Message: fieldErr.Message}
+				}
+				return err
 			}
-			if err := configdoc.CheckDirectRawConfig(mapping); err != nil {
-				return &FieldError{Field: field, Message: err.Error()}
+			snapshot, err = s.providerNodeSnapshot(ctx, stackID, provider.ID)
+			if err != nil {
+				if ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+					return &FieldError{Field: field, Message: "provider is busy applying or updating; retry after it finishes"}
+				}
+				var fieldErr *FieldError
+				if errors.As(err, &fieldErr) {
+					return &FieldError{Field: field, Message: fieldErr.Message}
+				}
+				return err
 			}
-			dn.Config = mapping
 		}
+		effective := *provider
+		if effective.URL == configdoc.MaskedValue && prevProvider != nil {
+			effective.URL = prevProvider.URL
+		}
+		if !providerMatchesApplied(effective, snapshot.appliedCfg) {
+			return &FieldError{Field: field, Message: "apply provider URL or filter changes before selecting new direct nodes"}
+		}
+		if !slices.ContainsFunc(snapshot.nodes, func(n ProviderNodeSummary) bool { return n.Key == dn.Name }) {
+			return &FieldError{Field: field, Message: fmt.Sprintf("node %q is no longer available; refresh the node list", dn.Name)}
+		}
+		rawCfg, exists := snapshot.configs[dn.Name]
+		if !exists {
+			return &FieldError{Field: field, Message: fmt.Sprintf("node %q is no longer available; refresh the node list", dn.Name)}
+		}
+		mapping, err := rawMappingFromMap(rawCfg)
+		if err != nil {
+			return &FieldError{Field: field, Message: err.Error()}
+		}
+		if err := configdoc.CheckDirectRawConfig(mapping); err != nil {
+			return &FieldError{Field: field, Message: err.Error()}
+		}
+		dn.Config = mapping
 	}
 	return nil
 }

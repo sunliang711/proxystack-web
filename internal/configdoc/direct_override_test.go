@@ -28,7 +28,7 @@ func directOverrideDoc(t *testing.T) *configdoc.Document {
 	doc.Users = append(doc.Users, bob)
 	doc.Stacks[1].Xray.Inbounds[0].Sub = false
 	doc.Stacks[1].DirectUsers = []string{"alice", "bob"}
-	doc.Stacks[1].Mihomo.Upstreams[0].Config.Set("dialer-proxy", "other-stack")
+	doc.StandaloneNodes[0].Config.Set("dialer-proxy", "other-stack")
 	require.Empty(t, configdoc.Validate(doc))
 	return doc
 }
@@ -82,7 +82,7 @@ func TestDirectOverrideMerge(t *testing.T) {
 	// 即使覆盖绕过校验带入服务器专用字段，下发配置中也不保留。
 	stack := doc.Stacks[1]
 	stack.DirectOverrides[0].Config.Set("interface-name", "eth0")
-	config := configdoc.DirectNodeConfig(stack, "alice", stack.Mihomo.Upstreams[0])
+	config := configdoc.DirectNodeConfigWithBase(stack, "alice", stack.Mihomo.Upstreams[0], doc.StandaloneNodes[0].Config)
 	_, found := config.Get("interface-name")
 	require.False(t, found)
 	_, found = config.Get("dialer-proxy")
@@ -108,7 +108,7 @@ func TestDirectOverrideFieldAliases(t *testing.T) {
 			doc.Stacks[1].DirectOverrides = []configdoc.DirectOverride{{User: "alice", Upstream: "server-a", Config: rawMapping(t, tc.override)}}
 			require.Empty(t, configdoc.Validate(doc))
 			stack := doc.Stacks[1]
-			config := configdoc.DirectNodeConfig(stack, "alice", stack.Mihomo.Upstreams[0])
+			config := configdoc.DirectNodeConfigWithBase(stack, "alice", stack.Mihomo.Upstreams[0], doc.StandaloneNodes[0].Config)
 			keys := []string{}
 			for index := 0; index < len(config.Node.Content); index += 2 {
 				keys = append(keys, config.Node.Content[index].Value)
@@ -149,7 +149,7 @@ func TestDirectOverrideValidation(t *testing.T) {
 			mutate: func(doc *configdoc.Document) {
 				doc.Stacks[1].Mihomo.Upstreams = append(doc.Stacks[1].Mihomo.Upstreams, configdoc.Upstream{Name: "relay", Type: "xray-socks5", Stack: "usa2", Inbound: "relay"})
 			},
-			want: "must reference an external (raw) upstream"},
+			want: "must reference a standalone node upstream"},
 		{name: "empty config", override: configdoc.DirectOverride{User: "alice", Upstream: "server-a"},
 			want: "must override at least one field"},
 		{name: "type", override: configdoc.DirectOverride{User: "alice", Upstream: "server-a", Config: rawMapping(t, "type: trojan")},
@@ -180,12 +180,12 @@ func TestDirectOverrideValidation(t *testing.T) {
 	doc.Stacks[1].DirectOverrides = []configdoc.DirectOverride{override, override}
 	require.Contains(t, configdoc.Validate(doc).Error(), "duplicate override for user alice on upstream server-a")
 
-	// 上游自身无效时只报告上游错误。
+	// 上游引用的独立节点自身无效时只报告独立节点错误。
 	doc = directOverrideDoc(t)
-	doc.Stacks[1].Mihomo.Upstreams[0].Config.Delete("uuid")
+	doc.StandaloneNodes[0].Config.Delete("uuid")
 	doc.Stacks[1].DirectOverrides = []configdoc.DirectOverride{{User: "alice", Upstream: "server-a", Config: rawMapping(t, "servername: sni.example.com")}}
 	err := configdoc.Validate(doc).Error()
-	require.Contains(t, err, "mihomo.upstreams[0].config")
+	require.Contains(t, err, "standalone_nodes[0].config")
 	require.NotContains(t, err, "direct_overrides")
 }
 

@@ -84,6 +84,16 @@ func (d *Document) Normalize() {
 	if d.RemoteHosts == nil {
 		d.RemoteHosts = []RemoteHost{}
 	}
+	if d.StandaloneNodes == nil {
+		d.StandaloneNodes = []StandaloneNode{}
+	}
+	if d.Providers == nil {
+		d.Providers = []Provider{}
+	}
+	for index := range d.Providers {
+		d.Providers[index].Normalize()
+	}
+	promoteInlineResources(d)
 	if d.Templates == nil {
 		d.Templates = &Templates{}
 	} else {
@@ -278,19 +288,11 @@ func (s *Stack) Normalize() {
 			listener.Accounts = []ListenerAccount{}
 		}
 	}
-	if s.Mihomo.Providers == nil {
-		s.Mihomo.Providers = []Provider{}
+	if s.Mihomo.ProviderRefs == nil {
+		s.Mihomo.ProviderRefs = []string{}
 	}
 	for index := range s.Mihomo.Providers {
-		if s.Mihomo.Providers[index].FetchMode == "" {
-			s.Mihomo.Providers[index].FetchMode = "direct"
-		}
-		if s.Mihomo.Providers[index].Interval == 0 {
-			s.Mihomo.Providers[index].Interval = 3600
-		}
-		if s.Mihomo.Providers[index].DirectNodes == nil {
-			s.Mihomo.Providers[index].DirectNodes = []ProviderDirectNode{}
-		}
+		s.Mihomo.Providers[index].Normalize()
 	}
 	if s.Mihomo.Upstreams == nil {
 		s.Mihomo.Upstreams = []Upstream{}
@@ -324,6 +326,105 @@ func (s *Stack) Normalize() {
 	if s.Mihomo.Rules.Extra == nil {
 		s.Mihomo.Rules.Extra = []Rule{}
 	}
+}
+
+// Normalize 补齐订阅来源的缺省字段。
+func (p *Provider) Normalize() {
+	if p.FetchMode == "" {
+		p.FetchMode = "direct"
+	}
+	if p.Interval == 0 {
+		p.Interval = 3600
+	}
+	if p.DirectNodes == nil {
+		p.DirectNodes = []ProviderDirectNode{}
+	}
+}
+
+// promoteInlineResources 将旧版内联在 Stack 里的 raw 上游和 providers 自动提升为全局资源引用。
+func promoteInlineResources(d *Document) {
+	for stackIdx := range d.Stacks {
+		stack := &d.Stacks[stackIdx]
+		for upIdx := range stack.Mihomo.Upstreams {
+			up := &stack.Mihomo.Upstreams[upIdx]
+			if up.Type != "raw" {
+				continue
+			}
+			nodeName := uniquePromotedName(up.Name, stack.Name, func(name string) bool {
+				return d.StandaloneNodeByName(name) >= 0
+			})
+			d.StandaloneNodes = append(d.StandaloneNodes, StandaloneNode{
+				Name:   nodeName,
+				Config: up.Config.Clone(),
+			})
+			up.Type = "node"
+			up.Node = nodeName
+			up.Config = RawMapping{}
+		}
+		if len(stack.Mihomo.Providers) == 0 {
+			continue
+		}
+		for pIdx := range stack.Mihomo.Providers {
+			provider := stack.Mihomo.Providers[pIdx]
+			provider.Normalize()
+			targetName := provider.Name
+			if existingIdx := -1; provider.ID > 0 {
+				existingIdx = d.ProviderByID(provider.ID)
+				if existingIdx >= 0 {
+					targetName = d.Providers[existingIdx].Name
+				}
+			}
+			if provider.ID == 0 || d.ProviderByID(provider.ID) < 0 {
+				targetName = uniquePromotedName(provider.Name, stack.Name, func(name string) bool {
+					return d.ProviderByName(name) >= 0
+				})
+				if targetName != provider.Name {
+					oldName := provider.Name
+					provider.Name = targetName
+					for gIdx := range stack.Mihomo.Groups {
+						for uIdx, used := range stack.Mihomo.Groups[gIdx].Use {
+							if used == oldName {
+								stack.Mihomo.Groups[gIdx].Use[uIdx] = targetName
+							}
+						}
+					}
+				}
+				d.Providers = append(d.Providers, provider)
+			}
+			if targetName != "" && !containsString(stack.Mihomo.ProviderRefs, targetName) {
+				stack.Mihomo.ProviderRefs = append(stack.Mihomo.ProviderRefs, targetName)
+			}
+		}
+		stack.Mihomo.Providers = nil
+	}
+}
+
+func uniquePromotedName(base, stackName string, taken func(string) bool) string {
+	if base != "" && !taken(base) {
+		return base
+	}
+	candidate := stackName + "-" + base
+	if base == "" {
+		candidate = stackName + "-item"
+	}
+	if !taken(candidate) {
+		return candidate
+	}
+	for suffix := 2; ; suffix++ {
+		next := fmt.Sprintf("%s-%d", candidate, suffix)
+		if !taken(next) {
+			return next
+		}
+	}
+}
+
+func containsString(items []string, target string) bool {
+	for _, item := range items {
+		if item == target {
+			return true
+		}
+	}
+	return false
 }
 
 // Normalize 补齐远端主机的空列表与默认值。

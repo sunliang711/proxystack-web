@@ -74,6 +74,9 @@ func secretFields(doc *Document) []secretField {
 			)
 		}
 	}
+	for index := range doc.Providers {
+		fields = append(fields, secretField{&doc.Providers[index].URL, nil})
+	}
 	for stackIndex := range doc.Stacks {
 		stack := &doc.Stacks[stackIndex]
 		for index := range stack.Mihomo.Providers {
@@ -176,6 +179,35 @@ func ApplySecrets(doc *Document, mode, passphrase string) error {
 			}
 			*field.Value = encrypted
 		}
+		for index := range doc.StandaloneNodes {
+			if err := transformNodeSecretsYAML(doc.StandaloneNodes[index].Config.Node, true, func(plain string) (string, error) {
+				if strings.HasPrefix(plain, encPrefix) {
+					return plain, nil
+				}
+				return encryptValue(key, plain)
+			}); err != nil {
+				return err
+			}
+		}
+		for pIndex := range doc.Providers {
+			provider := &doc.Providers[pIndex]
+			for dnIndex := range provider.DirectNodes {
+				dn := &provider.DirectNodes[dnIndex]
+				if dn.Config.IsZero() {
+					continue
+				}
+				raw, err := json.Marshal(dn.Config)
+				if err != nil {
+					return err
+				}
+				encrypted, err := encryptValue(key, string(raw))
+				if err != nil {
+					return err
+				}
+				dn.EncryptedConfig = encrypted
+				dn.Config = RawMapping{}
+			}
+		}
 		for stackIndex := range doc.Stacks {
 			for pIndex := range doc.Stacks[stackIndex].Mihomo.Providers {
 				provider := &doc.Stacks[stackIndex].Mihomo.Providers[pIndex]
@@ -231,6 +263,39 @@ func Decrypt(doc *Document, passphrase string) error {
 			return ErrWrongPassphrase
 		}
 		*field.Value = plain
+	}
+	for index := range doc.StandaloneNodes {
+		if err := transformNodeSecretsYAML(doc.StandaloneNodes[index].Config.Node, false, func(val string) (string, error) {
+			if !strings.HasPrefix(val, encPrefix) {
+				return val, nil
+			}
+			plain, err := decryptValue(key, val)
+			if err != nil {
+				return "", ErrWrongPassphrase
+			}
+			return plain, nil
+		}); err != nil {
+			return err
+		}
+	}
+	for pIndex := range doc.Providers {
+		provider := &doc.Providers[pIndex]
+		for dnIndex := range provider.DirectNodes {
+			dn := &provider.DirectNodes[dnIndex]
+			if dn.EncryptedConfig == "" {
+				continue
+			}
+			plain, err := decryptValue(key, dn.EncryptedConfig)
+			if err != nil {
+				return ErrWrongPassphrase
+			}
+			var cfg RawMapping
+			if err := json.Unmarshal([]byte(plain), &cfg); err != nil {
+				return fmt.Errorf("invalid encrypted direct node config: %w", err)
+			}
+			dn.Config = cfg
+			dn.EncryptedConfig = ""
+		}
 	}
 	for stackIndex := range doc.Stacks {
 		for pIndex := range doc.Stacks[stackIndex].Mihomo.Providers {
@@ -304,6 +369,19 @@ func MaskSecrets(doc *Document) {
 			*field.Value = "******"
 		}
 	}
+	for index := range doc.StandaloneNodes {
+		maskNodeSecretsYAML(doc.StandaloneNodes[index].Config.Node, "******")
+	}
+	for pIndex := range doc.Providers {
+		provider := &doc.Providers[pIndex]
+		for dnIndex := range provider.DirectNodes {
+			dn := &provider.DirectNodes[dnIndex]
+			if dn.EncryptedConfig != "" {
+				dn.EncryptedConfig = "******"
+			}
+			maskRawYAMLSecrets(dn.Config.Node)
+		}
+	}
 	for stackIndex := range doc.Stacks {
 		for pIndex := range doc.Stacks[stackIndex].Mihomo.Providers {
 			provider := &doc.Stacks[stackIndex].Mihomo.Providers[pIndex]
@@ -348,6 +426,106 @@ func maskRawYAMLSecrets(node *yaml.Node) {
 	case yaml.SequenceNode:
 		for _, child := range node.Content {
 			maskRawYAMLSecrets(child)
+		}
+	}
+}
+
+func isStandaloneNodeSecretKey(key string) bool {
+	normalized := strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(key))
+	if normalized == "headers" || normalized == "shortid" {
+		return false
+	}
+	return isRawSecretKey(key)
+}
+
+func maskNodeSecretsYAML(node *yaml.Node, placeholder string) {
+	if node == nil {
+		return
+	}
+	switch node.Kind {
+	case yaml.MappingNode:
+		for index := 0; index+1 < len(node.Content); index += 2 {
+			key := node.Content[index].Value
+			val := node.Content[index+1]
+			if isStandaloneNodeSecretKey(key) && val.Kind == yaml.ScalarNode && val.Value != "" {
+				node.Content[index+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: placeholder}
+			} else {
+				maskNodeSecretsYAML(val, placeholder)
+			}
+		}
+	case yaml.SequenceNode:
+		for _, child := range node.Content {
+			maskNodeSecretsYAML(child, placeholder)
+		}
+	}
+}
+
+func transformNodeSecretsYAML(node *yaml.Node, onlySecretKeys bool, transform func(string) (string, error)) error {
+	if node == nil {
+		return nil
+	}
+	switch node.Kind {
+	case yaml.MappingNode:
+		for index := 0; index+1 < len(node.Content); index += 2 {
+			key := node.Content[index].Value
+			val := node.Content[index+1]
+			if val.Kind == yaml.ScalarNode && val.Value != "" && (!onlySecretKeys || isStandaloneNodeSecretKey(key)) {
+				next, err := transform(val.Value)
+				if err != nil {
+					return err
+				}
+				if next != val.Value {
+					node.Content[index+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: next}
+				}
+			} else if err := transformNodeSecretsYAML(val, onlySecretKeys, transform); err != nil {
+				return err
+			}
+		}
+	case yaml.SequenceNode:
+		for _, child := range node.Content {
+			if err := transformNodeSecretsYAML(child, onlySecretKeys, transform); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func unmaskNodeSecretsYAML(node *yaml.Node, old *yaml.Node) {
+	if node == nil {
+		return
+	}
+	switch node.Kind {
+	case yaml.MappingNode:
+		for index := 0; index+1 < len(node.Content); index += 2 {
+			key := node.Content[index].Value
+			val := node.Content[index+1]
+			var oldVal *yaml.Node
+			if old != nil && old.Kind == yaml.MappingNode {
+				for oIdx := 0; oIdx+1 < len(old.Content); oIdx += 2 {
+					if old.Content[oIdx].Value == key {
+						oldVal = old.Content[oIdx+1]
+						break
+					}
+				}
+			}
+			if val.Kind == yaml.ScalarNode && val.Value == MaskedValue {
+				if oldVal != nil {
+					node.Content[index+1] = cloneNode(oldVal)
+				} else {
+					node.Content[index+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: ""}
+				}
+			} else {
+				unmaskNodeSecretsYAML(val, oldVal)
+			}
+		}
+	case yaml.SequenceNode:
+		for index, child := range node.Content {
+			var oldChild *yaml.Node
+			if old != nil && old.Kind == yaml.SequenceNode && index < len(old.Content) {
+				oldChild = old.Content[index]
+			}
+			unmaskNodeSecretsYAML(child, oldChild)
 		}
 	}
 }

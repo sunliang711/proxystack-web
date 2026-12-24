@@ -1073,6 +1073,127 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 全局订阅来源列表 */
+        get: operations["listProviders"];
+        put?: never;
+        /** 新建订阅来源 */
+        post: operations["createProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看订阅来源明文地址（记入审计日志） */
+        get: operations["getProviderSecrets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新订阅来源 */
+        put: operations["updateProvider"];
+        post?: never;
+        /** 删除订阅来源 */
+        delete: operations["deleteProvider"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{id}/direct-nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新全局订阅来源勾选的直连节点 */
+        put: operations["updateProviderDirectNodes"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{id}/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看全局订阅来源的实时节点列表 */
+        get: operations["listGlobalProviderNodes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{id}/nodes/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 查看全局订阅来源单节点详情，查看凭据记入审计 */
+        post: operations["getGlobalProviderNodeDetails"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{id}/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 在已引用的运行中 Stack 上更新订阅 */
+        post: operations["updateProviderRuntime"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/remote-hosts": {
         parameters: {
             query?: never;
@@ -1091,6 +1212,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/remote-hosts/promote-upstream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 将远端主机上游创建为全局独立节点（记入审计日志） */
+        post: operations["promoteRemoteHostUpstream"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/remote-hosts/resolve-upstream": {
         parameters: {
             query?: never;
@@ -1100,7 +1238,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 将远端主机上游解析为外部节点配置（记入审计日志） */
+        /** 将远端主机上游解析为独立节点配置（记入审计日志） */
         post: operations["resolveRemoteHostUpstream"];
         delete?: never;
         options?: never;
@@ -1723,6 +1861,59 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/standalone-nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 独立节点列表 */
+        get: operations["listStandaloneNodes"];
+        put?: never;
+        /** 新建独立节点 */
+        post: operations["createStandaloneNode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/standalone-nodes/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看独立节点明文凭据（记入审计日志） */
+        get: operations["getStandaloneNodeSecrets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/standalone-nodes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新独立节点 */
+        put: operations["updateStandaloneNode"];
+        post?: never;
+        /** 删除独立节点 */
+        delete: operations["deleteStandaloneNode"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2900,7 +3091,7 @@ export interface components {
             change: "added" | "removed" | "modified";
             fields: components["schemas"]["FieldChange"][];
             /** @enum {string} */
-            kind: "settings" | "user" | "stack" | "remote_host" | "manual_node" | "remote_source" | "templates" | "safekeep";
+            kind: "settings" | "user" | "stack" | "remote_host" | "standalone_node" | "provider" | "manual_node" | "remote_source" | "templates" | "safekeep";
             name: string;
         };
         DirectOverride: {
@@ -3106,6 +3297,41 @@ export interface components {
             rule_set_base_url?: string;
             test_url?: string;
         };
+        GlobalProviderNodeDetailsInputBody: {
+            name: string;
+            reveal: boolean;
+        };
+        GlobalProviderView: {
+            /** Format: int64 */
+            applied_count: number;
+            auto_update: boolean;
+            can_inspect: boolean;
+            direct_nodes?: components["schemas"]["ProviderDirectNode"][];
+            exclude_filter: string;
+            /** @enum {string} */
+            fetch_mode: "direct" | "system";
+            filter: string;
+            /** Format: int64 */
+            id?: number;
+            /** Format: int64 */
+            interval: number;
+            /** Format: int64 */
+            last_attempt_at: number;
+            last_error: string;
+            /** Format: int64 */
+            last_success_at: number;
+            name: string;
+            /** Format: int64 */
+            node_count: number;
+            pending: boolean;
+            /** Format: int64 */
+            running_count: number;
+            /** Format: int64 */
+            stack_count: number;
+            stacks: components["schemas"]["ProviderStackStatus"][];
+            updating: boolean;
+            url: string;
+        };
         Group: {
             /** Format: int64 */
             id?: number;
@@ -3156,7 +3382,7 @@ export interface components {
             action: "create" | "overwrite" | "skip" | "rename" | "excluded";
             key: string;
             /** @enum {string} */
-            kind: "settings" | "user" | "stack" | "remote_host" | "manual_node" | "remote_source" | "templates" | "safekeep";
+            kind: "settings" | "user" | "stack" | "remote_host" | "standalone_node" | "provider" | "manual_node" | "remote_source" | "templates" | "safekeep";
             name: string;
             new_name?: string;
             port_changes: components["schemas"]["PortChange"][];
@@ -3438,6 +3664,7 @@ export interface components {
             loglevel: "inherit" | "debug" | "info" | "warning" | "error" | "silent";
             /** @enum {string} */
             mode: "inherit" | "Rule" | "Global" | "Direct";
+            provider_refs?: string[];
             providers?: components["schemas"]["Provider"][];
             rules: components["schemas"]["Rules"];
             socks: components["schemas"]["Listener"];
@@ -3664,6 +3891,13 @@ export interface components {
             tag: string;
             uuid: string;
         };
+        PromoteRemoteHostUpstreamInputBody: {
+            name_hint?: string;
+            profile?: string;
+            remote_client?: string;
+            remote_host: string;
+            user?: string;
+        };
         Provider: {
             auto_update: boolean;
             direct_nodes?: components["schemas"]["ProviderDirectNode"][];
@@ -3685,6 +3919,9 @@ export interface components {
             encrypted_config?: string;
             name: string;
         };
+        ProviderDirectNodesInputBody: {
+            direct_nodes: components["schemas"]["ProviderDirectNode"][];
+        };
         ProviderNodeDetails: {
             config: string;
             masked: boolean;
@@ -3700,6 +3937,27 @@ export interface components {
             port: string;
             server: string;
             type: string;
+        };
+        ProviderSecret: {
+            /** Format: int64 */
+            id: number;
+            url: string;
+        };
+        ProviderStackStatus: {
+            applied: boolean;
+            /** Format: int64 */
+            last_attempt_at: number;
+            last_error: string;
+            /** Format: int64 */
+            last_success_at: number;
+            /** Format: int64 */
+            node_count: number;
+            pending: boolean;
+            running: boolean;
+            /** Format: int64 */
+            stack_id: number;
+            stack_name: string;
+            updating: boolean;
         };
         ProviderView: {
             applied: boolean;
@@ -4346,6 +4604,23 @@ export interface components {
             /** @enum {string} */
             status: "succeeded" | "failed" | "skipped";
         };
+        StandaloneNode: {
+            config: {
+                [key: string]: unknown;
+            } | null;
+            /** Format: int64 */
+            id?: number;
+            name: string;
+        };
+        StandaloneNodeView: {
+            config: {
+                [key: string]: unknown;
+            } | null;
+            /** Format: int64 */
+            id?: number;
+            name: string;
+            referenced_by: string[];
+        };
         SubDeployRequest: {
             version: string;
         };
@@ -4638,8 +4913,8 @@ export interface components {
             unit: string;
         };
         Upstream: {
-            /** @description type=raw 时的 mihomo 节点字段 */
-            config: {
+            /** @description 兼容旧格式 type=raw 时的 mihomo 节点字段 */
+            config?: {
                 [key: string]: unknown;
             } | null;
             /** @description 是否启用；缺省为 true */
@@ -4649,6 +4924,8 @@ export interface components {
             /** @description 引用类型的目标 Xray 入站；xray-socks5 仅支持 SOCKS5 */
             inbound: string;
             name: string;
+            /** @description node 类型的目标独立节点名 */
+            node?: string;
             /** @description 引用用户的档案；空表示 default */
             profile?: string;
             /** @description remote-host 类型的独立客户端 email；与 User 二选一 */
@@ -4658,7 +4935,7 @@ export interface components {
             /** @description 引用类型的目标 stack */
             stack: string;
             /** @enum {string} */
-            type: "raw" | "xray-inbound" | "xray-socks5" | "remote-host";
+            type: "node" | "raw" | "xray-inbound" | "xray-socks5" | "remote-host";
             /** @description VMess/VLESS/Shadowsocks 引用使用的入站用户 */
             user?: string;
         };
@@ -4666,13 +4943,14 @@ export interface components {
             enabled: boolean;
             inbound: string;
             name: string;
+            node?: string;
             protocol: string;
             remote_client?: string;
             remote_host?: string;
             server: string;
             stack: string;
             /** @enum {string} */
-            type: "raw" | "xray-inbound" | "xray-socks5" | "remote-host";
+            type: "node" | "raw" | "xray-inbound" | "xray-socks5" | "remote-host";
             user?: string;
         };
         User: {
@@ -6953,6 +7231,294 @@ export interface operations {
             };
         };
     };
+    listProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlobalProviderView"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    createProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Provider"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlobalProviderView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getProviderSecrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderSecret"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    updateProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Provider"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlobalProviderView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    deleteProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    updateProviderDirectNodes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderDirectNodesInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlobalProviderView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    listGlobalProviderNodes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderNodeSummary"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getGlobalProviderNodeDetails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GlobalProviderNodeDetailsInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderNodeDetails"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    updateProviderRuntime: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     listRemoteHosts: {
         parameters: {
             query?: never;
@@ -7002,6 +7568,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RemoteHostView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    promoteRemoteHostUpstream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromoteRemoteHostUpstreamInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandaloneNodeView"];
                 };
             };
             /** @description Error */
@@ -8488,6 +9088,162 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StackUsage"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    listStandaloneNodes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandaloneNodeView"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    createStandaloneNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StandaloneNode"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandaloneNodeView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getStandaloneNodeSecrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandaloneNode"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    updateStandaloneNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StandaloneNode"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandaloneNodeView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    deleteStandaloneNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {

@@ -47,12 +47,11 @@ func TestProviderValidationAllowsWrites(t *testing.T) {
 			defer cancel()
 			doc, err := h.svc.LoadConfig(ctx)
 			require.NoError(t, err)
-			stack := doc.Stacks[1]
-			stack.Mihomo.Providers = []configdoc.Provider{{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600, Filter: "HK"}}
+			provider := configdoc.Provider{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600, Filter: "HK"}
 			gate := &providerValidationGate{started: make(chan string, 1), release: make(chan struct{})}
 			h.svc.Checker = gate
 			result := make(chan error, 1)
-			go func() { _, err := h.svc.UpdateStack(ctx, h.actor, stack.ID, stack); result <- err }()
+			go func() { _, err := h.svc.CreateProvider(ctx, h.actor, provider); result <- err }()
 			select {
 			case <-gate.started:
 			case <-ctx.Done():
@@ -84,11 +83,11 @@ func TestProviderValidationAllowsWrites(t *testing.T) {
 			loaded, err := h.svc.LoadConfig(ctx)
 			if !conflict {
 				require.NoError(t, err)
-				require.Len(t, loaded.Stacks[1].Mihomo.Providers, 1)
+				require.Len(t, loaded.Providers, 1)
 			} else {
 				require.NoError(t, err)
 				require.Equal(t, "saved during native validation", loaded.Users[0].Remark)
-				require.Empty(t, loaded.Stacks[1].Mihomo.Providers)
+				require.Empty(t, loaded.Providers)
 			}
 		})
 	}
@@ -104,10 +103,9 @@ func TestProviderValidationNamespaces(t *testing.T) {
 	gate := &providerValidationGate{started: make(chan string, 2), release: make(chan struct{})}
 	h.svc.Checker = gate
 	result := make(chan error, 2)
-	for _, original := range doc.Stacks[1:] {
-		stack := original.Clone()
-		stack.Mihomo.Providers = []configdoc.Provider{{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600, Filter: "HK"}}
-		go func() { _, err := h.svc.UpdateStack(ctx, h.actor, stack.ID, stack); result <- err }()
+	for i := range doc.Stacks[1:] {
+		provider := configdoc.Provider{Name: "airport-" + doc.Stacks[1+i].Name, URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600, Filter: "HK"}
+		go func() { _, err := h.svc.CreateProvider(ctx, h.actor, provider); result <- err }()
 	}
 	names := make([]string, 0, 2)
 	for len(names) < 2 {

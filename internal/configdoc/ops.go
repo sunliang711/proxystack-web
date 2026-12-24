@@ -214,6 +214,40 @@ func RenameRemoteHost(doc *Document, oldName, newName string) {
 	})
 }
 
+// RenameStandaloneNode 把引用 oldName 独立节点的上游同步为 newName。
+func RenameStandaloneNode(doc *Document, oldName, newName string) {
+	if oldName == newName {
+		return
+	}
+	forEachUpstream(doc, func(upstream *Upstream) {
+		if upstream.IsStandaloneNodeReference() && upstream.Node == oldName {
+			upstream.Node = newName
+		}
+	})
+}
+
+// RenameProvider 把引用 oldName 订阅来源的 stack.provider_refs 与 group.use 同步为 newName。
+func RenameProvider(doc *Document, oldName, newName string) {
+	if oldName == newName {
+		return
+	}
+	for stackIndex := range doc.Stacks {
+		stack := &doc.Stacks[stackIndex]
+		for index, ref := range stack.Mihomo.ProviderRefs {
+			if ref == oldName {
+				stack.Mihomo.ProviderRefs[index] = newName
+			}
+		}
+		for groupIndex := range stack.Mihomo.Groups {
+			for index, use := range stack.Mihomo.Groups[groupIndex].Use {
+				if use == oldName {
+					stack.Mihomo.Groups[groupIndex].Use[index] = newName
+				}
+			}
+		}
+	}
+}
+
 // RenameProxyTarget 在 stack 内把代理组成员、规则目标和 final 中的 oldName 改为 newName。
 func RenameProxyTarget(stack *Stack, oldName, newName string) {
 	if oldName == newName {
@@ -281,7 +315,7 @@ func SetMembers(stack *Stack, members []string) {
 // Mihomo 至少有一个已启用的上游且全部引用其他 stack 的入站。这类聚合 stack 的流量会在被引用 stack 的
 // 入站再计一次，多个 stack 加总时应排除。判断只看配置结构，不看角色标记。
 func RelaysOnly(stack *Stack) bool {
-	if stack.Xray.Outbound.Type != "mihomo" || !stack.Mihomo.Enabled || len(stack.Mihomo.Providers) > 0 {
+	if stack.Xray.Outbound.Type != "mihomo" || !stack.Mihomo.Enabled || len(stack.Mihomo.Providers) > 0 || len(stack.Mihomo.ProviderRefs) > 0 {
 		return false
 	}
 	hasEnabled := false

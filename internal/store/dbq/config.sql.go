@@ -369,8 +369,8 @@ func (q *Queries) InsertMihomoListener(ctx context.Context, arg InsertMihomoList
 }
 
 const insertMihomoUpstream = `-- name: InsertMihomoUpstream :one
-INSERT INTO mihomo_upstreams (id, stack_id, position, enabled, name, type, ref_inbound_id, raw_config, ref_user_id, ref_profile_id, ref_remote_host_id, ref_remote_client_email)
-VALUES (nullif(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO mihomo_upstreams (id, stack_id, position, enabled, name, type, ref_inbound_id, raw_config, ref_user_id, ref_profile_id, ref_remote_host_id, ref_remote_client_email, ref_node_id)
+VALUES (nullif(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id
 `
 
@@ -387,6 +387,7 @@ type InsertMihomoUpstreamParams struct {
 	RefProfileID         sql.NullInt64 `json:"ref_profile_id"`
 	RefRemoteHostID      sql.NullInt64 `json:"ref_remote_host_id"`
 	RefRemoteClientEmail string        `json:"ref_remote_client_email"`
+	RefNodeID            sql.NullInt64 `json:"ref_node_id"`
 }
 
 func (q *Queries) InsertMihomoUpstream(ctx context.Context, arg InsertMihomoUpstreamParams) (int64, error) {
@@ -403,6 +404,7 @@ func (q *Queries) InsertMihomoUpstream(ctx context.Context, arg InsertMihomoUpst
 		arg.RefProfileID,
 		arg.RefRemoteHostID,
 		arg.RefRemoteClientEmail,
+		arg.RefNodeID,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -707,7 +709,7 @@ func (q *Queries) ListMihomoListeners(ctx context.Context) ([]MihomoListener, er
 }
 
 const listMihomoUpstreams = `-- name: ListMihomoUpstreams :many
-SELECT id, stack_id, position, name, type, ref_inbound_id, raw_config, enabled, ref_user_id, ref_profile_id, ref_remote_host_id, ref_remote_client_email FROM mihomo_upstreams ORDER BY stack_id, position, id
+SELECT id, stack_id, position, name, type, ref_inbound_id, raw_config, enabled, ref_user_id, ref_profile_id, ref_remote_host_id, ref_remote_client_email, ref_node_id FROM mihomo_upstreams ORDER BY stack_id, position, id
 `
 
 func (q *Queries) ListMihomoUpstreams(ctx context.Context) ([]MihomoUpstream, error) {
@@ -732,6 +734,7 @@ func (q *Queries) ListMihomoUpstreams(ctx context.Context) ([]MihomoUpstream, er
 			&i.RefProfileID,
 			&i.RefRemoteHostID,
 			&i.RefRemoteClientEmail,
+			&i.RefNodeID,
 		); err != nil {
 			return nil, err
 		}

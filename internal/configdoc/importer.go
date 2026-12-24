@@ -50,7 +50,7 @@ type PortChange struct {
 // ImportEntry 是预览中的一个实体。
 type ImportEntry struct {
 	Key                string       `json:"key"`
-	Kind               string       `json:"kind" enum:"settings,user,stack,remote_host,manual_node,remote_source,templates,safekeep"`
+	Kind               string       `json:"kind" enum:"settings,user,stack,remote_host,standalone_node,provider,manual_node,remote_source,templates,safekeep"`
 	Name               string       `json:"name"`
 	Action             string       `json:"action" enum:"create,overwrite,skip,rename,excluded"`
 	NewName            string       `json:"new_name,omitempty"`
@@ -70,6 +70,7 @@ func PlanImport(current, incoming *Document, opts ImportOptions) (*ImportPlan, e
 		return nil, fmt.Errorf("replace mode requires a full configuration file")
 	}
 	incoming = incoming.Clone()
+	incoming.Normalize()
 	omitted := incoming.Secrets == SecretsOmitted
 	excluded := func(key string) bool { return slices.Contains(opts.Exclude, key) }
 
@@ -78,6 +79,8 @@ func PlanImport(current, incoming *Document, opts ImportOptions) (*ImportPlan, e
 		result.Users = []User{}
 		result.Stacks = []Stack{}
 		result.RemoteHosts = []RemoteHost{}
+		result.StandaloneNodes = []StandaloneNode{}
+		result.Providers = []Provider{}
 		result.ManualNodes = []ManualNode{}
 		result.RemoteSources = []RemoteSource{}
 	}
@@ -178,6 +181,114 @@ func PlanImport(current, incoming *Document, opts ImportOptions) (*ImportPlan, e
 		}
 		result.Users = append(result.Users, user)
 	}
+	for _, node := range incoming.StandaloneNodes {
+		node.ID = 0
+		if opts.Mode == ImportReplace {
+			if index := current.StandaloneNodeByName(node.Name); index >= 0 {
+				node.ID = current.StandaloneNodes[index].ID
+			}
+		}
+		key := "standalone_node:" + node.Name
+		entry := ImportEntry{Key: key, Kind: "standalone_node", Name: node.Name, PortChanges: []PortChange{}}
+		existing := result.StandaloneNodeByName(node.Name)
+		switch {
+		case excluded(key):
+			entry.Action = ActionExcluded
+		case existing < 0:
+			entry.Action = ActionCreate
+			result.StandaloneNodes = append(result.StandaloneNodes, node)
+		case opts.Conflict == ConflictOverwrite:
+			entry.Action = ActionOverwrite
+			node.ID = result.StandaloneNodes[existing].ID
+			result.StandaloneNodes[existing] = node
+		case opts.Conflict == ConflictRename:
+			entry.Action = ActionRename
+			oldName := node.Name
+			node.Name = uniqueName(node.Name, func(name string) bool {
+				return result.StandaloneNodeByName(name) >= 0 || incoming.StandaloneNodeByName(name) >= 0
+			})
+			RenameStandaloneNode(incoming, oldName, node.Name)
+			entry.NewName = node.Name
+			result.StandaloneNodes = append(result.StandaloneNodes, node)
+		default:
+			entry.Action = ActionSkip
+		}
+		plan.Entries = append(plan.Entries, entry)
+	}
+	for _, provider := range incoming.Providers {
+		provider.ID = 0
+		if opts.Mode == ImportReplace {
+			if index := current.ProviderByName(provider.Name); index >= 0 {
+				provider.ID = current.Providers[index].ID
+			}
+		}
+		key := "provider:" + provider.Name
+		entry := ImportEntry{Key: key, Kind: "provider", Name: provider.Name, PortChanges: []PortChange{}}
+		existing := result.ProviderByName(provider.Name)
+		switch {
+		case excluded(key):
+			entry.Action = ActionExcluded
+		case existing < 0:
+			entry.Action = ActionCreate
+			result.Providers = append(result.Providers, provider)
+		case opts.Conflict == ConflictOverwrite:
+			entry.Action = ActionOverwrite
+			provider.ID = result.Providers[existing].ID
+			if provider.URL == "" {
+				provider.URL = result.Providers[existing].URL
+			}
+			result.Providers[existing] = provider
+		case opts.Conflict == ConflictRename:
+			entry.Action = ActionRename
+			oldName := provider.Name
+			provider.Name = uniqueName(provider.Name, func(name string) bool {
+				return result.ProviderByName(name) >= 0 || incoming.ProviderByName(name) >= 0
+			})
+			RenameProvider(incoming, oldName, provider.Name)
+			entry.NewName = provider.Name
+			result.Providers = append(result.Providers, provider)
+		default:
+			entry.Action = ActionSkip
+		}
+		plan.Entries = append(plan.Entries, entry)
+	}
+	for _, host := range incoming.RemoteHosts {
+		clearRemoteHostIDs(&host)
+		if opts.Mode == ImportReplace {
+			if index := current.RemoteHostByName(host.Name); index >= 0 {
+				host.ID = current.RemoteHosts[index].ID
+			}
+		}
+		key := "remote_host:" + host.Name
+		entry := ImportEntry{Key: key, Kind: "remote_host", Name: host.Name, PortChanges: []PortChange{}}
+		existing := result.RemoteHostByName(host.Name)
+		switch {
+		case excluded(key):
+			entry.Action = ActionExcluded
+		case existing < 0:
+			entry.Action = ActionCreate
+			result.RemoteHosts = append(result.RemoteHosts, host)
+		case opts.Conflict == ConflictOverwrite:
+			entry.Action = ActionOverwrite
+			host.ID = result.RemoteHosts[existing].ID
+			if host.RealityPrivateKey == "" {
+				host.RealityPrivateKey = result.RemoteHosts[existing].RealityPrivateKey
+			}
+			result.RemoteHosts[existing] = host
+		case opts.Conflict == ConflictRename:
+			entry.Action = ActionRename
+			oldName := host.Name
+			host.Name = uniqueName(host.Name, func(name string) bool {
+				return result.RemoteHostByName(name) >= 0 || incoming.RemoteHostByName(name) >= 0
+			})
+			RenameRemoteHost(incoming, oldName, host.Name)
+			entry.NewName = host.Name
+			result.RemoteHosts = append(result.RemoteHosts, host)
+		default:
+			entry.Action = ActionSkip
+		}
+		plan.Entries = append(plan.Entries, entry)
+	}
 	// 写入 stack，记录端口调整。stack 条目排在预览列表末尾。
 	for position, move := range stackMoves {
 		if move.action == ActionSkip || move.action == ActionExcluded {
@@ -259,38 +370,6 @@ func PlanImport(current, incoming *Document, opts ImportOptions) (*ImportPlan, e
 			})
 			entry.NewName = source.Name
 			result.RemoteSources = append(result.RemoteSources, source)
-		default:
-			entry.Action = ActionSkip
-		}
-		plan.Entries = append(plan.Entries, entry)
-	}
-	for _, host := range incoming.RemoteHosts {
-		clearRemoteHostIDs(&host)
-		key := "remote_host:" + host.Name
-		entry := ImportEntry{Key: key, Kind: "remote_host", Name: host.Name, PortChanges: []PortChange{}}
-		existing := result.RemoteHostByName(host.Name)
-		switch {
-		case excluded(key):
-			entry.Action = ActionExcluded
-		case existing < 0:
-			entry.Action = ActionCreate
-			result.RemoteHosts = append(result.RemoteHosts, host)
-		case opts.Conflict == ConflictOverwrite:
-			entry.Action = ActionOverwrite
-			host.ID = result.RemoteHosts[existing].ID
-			if host.RealityPrivateKey == "" {
-				host.RealityPrivateKey = result.RemoteHosts[existing].RealityPrivateKey
-			}
-			result.RemoteHosts[existing] = host
-		case opts.Conflict == ConflictRename:
-			entry.Action = ActionRename
-			oldName := host.Name
-			host.Name = uniqueName(host.Name, func(name string) bool {
-				return result.RemoteHostByName(name) >= 0 || incoming.RemoteHostByName(name) >= 0
-			})
-			RenameRemoteHost(incoming, oldName, host.Name)
-			entry.NewName = host.Name
-			result.RemoteHosts = append(result.RemoteHosts, host)
 		default:
 			entry.Action = ActionSkip
 		}

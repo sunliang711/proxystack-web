@@ -222,6 +222,18 @@ func compileStack(settings Settings, doc *Document, stack *Stack) (domain.Stack,
 		switch upstream.Type {
 		case "xray-socks5", "xray-inbound":
 			compiled.Ref = upstream.Stack + "." + upstream.Inbound
+		case "node":
+			if doc == nil {
+				return domain.Stack{}, fmt.Errorf("mihomo.upstreams[%d]: document is required for standalone node upstream", index)
+			}
+			nodeIdx := doc.StandaloneNodeByName(upstream.Node)
+			if nodeIdx < 0 {
+				return domain.Stack{}, fmt.Errorf("mihomo.upstreams[%d]: standalone node does not exist: %s", index, upstream.Node)
+			}
+			compiled.Type = "raw"
+			if err := compiled.SetRawConfig(doc.StandaloneNodes[nodeIdx].Config.Node); err != nil {
+				return domain.Stack{}, fmt.Errorf("mihomo.upstreams[%d].node: %w", index, err)
+			}
 		case "raw":
 			if err := compiled.SetRawConfig(upstream.Config.Node); err != nil {
 				return domain.Stack{}, fmt.Errorf("mihomo.upstreams[%d].config: %w", index, err)

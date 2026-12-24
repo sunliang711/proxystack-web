@@ -937,6 +937,58 @@ func (s *Service) ResolveRemoteHostUpstreamConfig(ctx context.Context, actor Act
 	return config, nil
 }
 
+// PromoteRemoteHostUpstream 将 remote-host 上游解析并创建为一条全局独立节点，供上游改为引用。
+func (s *Service) PromoteRemoteHostUpstream(ctx context.Context, actor Actor, nameHint string, upstream configdoc.Upstream) (*StandaloneNodeView, error) {
+	if strings.TrimSpace(upstream.RemoteHost) == "" {
+		return nil, &FieldError{Field: "remote_host", Message: "is required"}
+	}
+	if upstream.RemoteClient != "" && (upstream.User != "" || upstream.Profile != "") {
+		return nil, &FieldError{Field: "remote_client", Message: "cannot be combined with user/profile"}
+	}
+	upstream.Type = "remote-host"
+	base := strings.TrimSpace(nameHint)
+	if base == "" {
+		base = strings.TrimSpace(upstream.RemoteHost)
+	}
+	var createdName string
+	change := &ConfigChange{Action: ActionConfigStandaloneNodes}
+	doc, err := s.mutateConfig(ctx, actor, change, func(doc *configdoc.Document) error {
+		cfg, err := configdoc.CompileRemoteHostUpstream(doc, upstream)
+		if err != nil {
+			return &FieldError{Field: "remote_host", Message: err.Error()}
+		}
+		nodeName := base
+		if doc.StandaloneNodeByName(nodeName) >= 0 {
+			for suffix := 2; ; suffix++ {
+				candidate := fmt.Sprintf("%s-%d", base, suffix)
+				if doc.StandaloneNodeByName(candidate) < 0 {
+					nodeName = candidate
+					break
+				}
+			}
+		}
+		createdName = nodeName
+		change.Object = "standalone_node:" + nodeName
+		change.Summary = fmt.Sprintf("将远端主机 %s 上游转为独立节点 %s", upstream.RemoteHost, nodeName)
+		change.Scope = fmt.Sprintf("standalone_nodes[%d]", len(doc.StandaloneNodes))
+		doc.StandaloneNodes = append(doc.StandaloneNodes, configdoc.StandaloneNode{
+			Name:   nodeName,
+			Config: cfg,
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.AuditSecretView(ctx, actor, "remote_host:"+upstream.RemoteHost+":promote:"+createdName); err != nil {
+		return nil, err
+	}
+	if idx := doc.StandaloneNodeByName(createdName); idx >= 0 {
+		return findStandaloneNodeView(doc, doc.StandaloneNodes[idx].ID)
+	}
+	return nil, ErrNotFound
+}
+
 func renderStandaloneClientConfig(host configdoc.RemoteHost, client configdoc.RemoteHostClient) (*RemoteHostClientConfig, error) {
 	name := host.Name + "-" + client.Email
 	switch host.Protocol {

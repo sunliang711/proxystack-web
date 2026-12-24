@@ -83,6 +83,8 @@ func Validate(doc *Document) Issues {
 		validateSettings(&issues, doc, settings)
 	}
 	validateUsers(&issues, doc)
+	validateStandaloneNodes(&issues, doc)
+	validateGlobalProviders(&issues, doc)
 	stackNames := map[string]bool{}
 	providerIDs := map[int64]bool{}
 	for index := range doc.Stacks {
@@ -412,7 +414,7 @@ func validateStack(issues *Issues, doc *Document, path string, stack *Stack) {
 		}
 		directUsers[user] = true
 	}
-	validateDirectOverrides(issues, path, stack, directUsers)
+	validateDirectOverrides(issues, doc, path, stack, directUsers)
 	if stack.Role != "edge" && stack.Role != "auto" {
 		issues.add(path+".role", "must be edge or auto")
 	}
@@ -643,6 +645,14 @@ func validateMihomo(issues *Issues, doc *Document, path string, stack *Stack) {
 			disabledUpstreams[upstream.Name] = true
 		}
 		switch upstream.Type {
+		case "node":
+			if upstream.Node == "" {
+				issues.add(upstreamPath+".node", "is required")
+				continue
+			}
+			if doc.StandaloneNodeByName(upstream.Node) < 0 {
+				issues.add(upstreamPath+".node", "standalone node does not exist: %s", upstream.Node)
+			}
 		case "raw":
 			if upstream.Config.Node == nil {
 				issues.add(upstreamPath+".config", "is required")
@@ -732,7 +742,7 @@ func validateMihomo(issues *Issues, doc *Document, path string, stack *Stack) {
 				}
 			}
 		default:
-			issues.add(upstreamPath+".type", "must be raw, xray-inbound, xray-socks5 or remote-host")
+			issues.add(upstreamPath+".type", "must be node, raw, xray-inbound, xray-socks5 or remote-host")
 		}
 	}
 	for index, group := range mihomo.Groups {
@@ -903,6 +913,34 @@ func validListen(value string) bool {
 
 func validHost(value string) bool {
 	return net.ParseIP(value) != nil || hostnamePattern.MatchString(value)
+}
+
+func validateStandaloneNodes(issues *Issues, doc *Document) {
+	names := map[string]bool{}
+	ids := map[int64]bool{}
+	for index := range doc.StandaloneNodes {
+		node := &doc.StandaloneNodes[index]
+		path := fmt.Sprintf("standalone_nodes[%d]", index)
+		checkIdentifier(issues, path+".name", node.Name)
+		if names[node.Name] {
+			issues.add(path+".name", "duplicate standalone node name: %s", node.Name)
+		}
+		names[node.Name] = true
+		if node.ID < 0 || (node.ID != 0 && ids[node.ID]) {
+			issues.add(path+".id", "invalid or duplicate standalone node ID")
+		}
+		ids[node.ID] = true
+		if node.Config.Node == nil {
+			issues.add(path+".config", "is required")
+			continue
+		}
+		var compiled domain.ClashUpstream
+		if err := compiled.SetRawConfig(node.Config.Node); err != nil {
+			issues.add(path+".config", "%s", err.Error())
+		} else if err := domain.ValidateRawProxyConfig(compiled.Config); err != nil {
+			issues.add(path+".config", "%s", err.Error())
+		}
+	}
 }
 
 func validateRemoteHosts(issues *Issues, doc *Document) {

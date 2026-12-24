@@ -10,21 +10,21 @@ import (
 	"strings"
 )
 
-const deleteAllMihomoProviders = `-- name: DeleteAllMihomoProviders :exec
-DELETE FROM mihomo_providers
+const deleteAllProviders = `-- name: DeleteAllProviders :exec
+DELETE FROM providers
 `
 
-func (q *Queries) DeleteAllMihomoProviders(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, deleteAllMihomoProviders)
+func (q *Queries) DeleteAllProviders(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllProviders)
 	return err
 }
 
-const deleteMihomoProvidersExcept = `-- name: DeleteMihomoProvidersExcept :exec
-DELETE FROM mihomo_providers WHERE id NOT IN (/*SLICE:ids*/?)
+const deleteProvidersExcept = `-- name: DeleteProvidersExcept :exec
+DELETE FROM providers WHERE id NOT IN (/*SLICE:ids*/?)
 `
 
-func (q *Queries) DeleteMihomoProvidersExcept(ctx context.Context, ids []int64) error {
-	query := deleteMihomoProvidersExcept
+func (q *Queries) DeleteProvidersExcept(ctx context.Context, ids []int64) error {
+	query := deleteProvidersExcept
 	var queryParams []interface{}
 	if len(ids) > 0 {
 		for _, v := range ids {
@@ -38,8 +38,33 @@ func (q *Queries) DeleteMihomoProvidersExcept(ctx context.Context, ids []int64) 
 	return err
 }
 
+const deleteStackProviders = `-- name: DeleteStackProviders :exec
+DELETE FROM stack_providers
+`
+
+func (q *Queries) DeleteStackProviders(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteStackProviders)
+	return err
+}
+
+const insertStackProvider = `-- name: InsertStackProvider :exec
+INSERT INTO stack_providers (stack_id, position, provider_id)
+VALUES (?, ?, ?)
+`
+
+type InsertStackProviderParams struct {
+	StackID    int64 `json:"stack_id"`
+	Position   int64 `json:"position"`
+	ProviderID int64 `json:"provider_id"`
+}
+
+func (q *Queries) InsertStackProvider(ctx context.Context, arg InsertStackProviderParams) error {
+	_, err := q.db.ExecContext(ctx, insertStackProvider, arg.StackID, arg.Position, arg.ProviderID)
+	return err
+}
+
 const listMihomoProviderState = `-- name: ListMihomoProviderState :many
-SELECT provider_id, config_hash, last_attempt_at, last_success_at, last_error FROM mihomo_provider_state
+SELECT stack_id, provider_id, config_hash, last_attempt_at, last_success_at, last_error FROM mihomo_provider_state
 `
 
 func (q *Queries) ListMihomoProviderState(ctx context.Context) ([]MihomoProviderState, error) {
@@ -52,6 +77,7 @@ func (q *Queries) ListMihomoProviderState(ctx context.Context) ([]MihomoProvider
 	for rows.Next() {
 		var i MihomoProviderState
 		if err := rows.Scan(
+			&i.StackID,
 			&i.ProviderID,
 			&i.ConfigHash,
 			&i.LastAttemptAt,
@@ -71,23 +97,23 @@ func (q *Queries) ListMihomoProviderState(ctx context.Context) ([]MihomoProvider
 	return items, nil
 }
 
-const listMihomoProviders = `-- name: ListMihomoProviders :many
-SELECT id, stack_id, position, config FROM mihomo_providers ORDER BY stack_id, position, id
+const listProviders = `-- name: ListProviders :many
+SELECT id, position, name, config FROM providers ORDER BY position, id
 `
 
-func (q *Queries) ListMihomoProviders(ctx context.Context) ([]MihomoProvider, error) {
-	rows, err := q.db.QueryContext(ctx, listMihomoProviders)
+func (q *Queries) ListProviders(ctx context.Context) ([]Provider, error) {
+	rows, err := q.db.QueryContext(ctx, listProviders)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []MihomoProvider
+	var items []Provider
 	for rows.Next() {
-		var i MihomoProvider
+		var i Provider
 		if err := rows.Scan(
 			&i.ID,
-			&i.StackID,
 			&i.Position,
+			&i.Name,
 			&i.Config,
 		); err != nil {
 			return nil, err
@@ -103,14 +129,51 @@ func (q *Queries) ListMihomoProviders(ctx context.Context) ([]MihomoProvider, er
 	return items, nil
 }
 
+const listStackProviders = `-- name: ListStackProviders :many
+SELECT stack_id, position, provider_id FROM stack_providers ORDER BY stack_id, position, provider_id
+`
+
+func (q *Queries) ListStackProviders(ctx context.Context) ([]StackProvider, error) {
+	rows, err := q.db.QueryContext(ctx, listStackProviders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StackProvider
+	for rows.Next() {
+		var i StackProvider
+		if err := rows.Scan(&i.StackID, &i.Position, &i.ProviderID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const parkProviderName = `-- name: ParkProviderName :exec
+UPDATE providers SET name = '__swap_' || id WHERE id = ?
+`
+
+func (q *Queries) ParkProviderName(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, parkProviderName, id)
+	return err
+}
+
 const putMihomoProviderState = `-- name: PutMihomoProviderState :exec
-INSERT INTO mihomo_provider_state (provider_id, config_hash, last_attempt_at, last_success_at, last_error)
-VALUES (?, ?, ?, ?, ?)
-ON CONFLICT(provider_id) DO UPDATE SET config_hash = excluded.config_hash,
+INSERT INTO mihomo_provider_state (stack_id, provider_id, config_hash, last_attempt_at, last_success_at, last_error)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(stack_id, provider_id) DO UPDATE SET config_hash = excluded.config_hash,
     last_attempt_at = excluded.last_attempt_at, last_success_at = excluded.last_success_at, last_error = excluded.last_error
 `
 
 type PutMihomoProviderStateParams struct {
+	StackID       int64  `json:"stack_id"`
 	ProviderID    int64  `json:"provider_id"`
 	ConfigHash    string `json:"config_hash"`
 	LastAttemptAt int64  `json:"last_attempt_at"`
@@ -120,6 +183,7 @@ type PutMihomoProviderStateParams struct {
 
 func (q *Queries) PutMihomoProviderState(ctx context.Context, arg PutMihomoProviderStateParams) error {
 	_, err := q.db.ExecContext(ctx, putMihomoProviderState,
+		arg.StackID,
 		arg.ProviderID,
 		arg.ConfigHash,
 		arg.LastAttemptAt,
@@ -129,25 +193,25 @@ func (q *Queries) PutMihomoProviderState(ctx context.Context, arg PutMihomoProvi
 	return err
 }
 
-const upsertMihomoProvider = `-- name: UpsertMihomoProvider :one
-INSERT INTO mihomo_providers (id, stack_id, position, config)
+const upsertProvider = `-- name: UpsertProvider :one
+INSERT INTO providers (id, position, name, config)
 VALUES (nullif(?, 0), ?, ?, ?)
-ON CONFLICT(id) DO UPDATE SET stack_id = excluded.stack_id, position = excluded.position, config = excluded.config
+ON CONFLICT(id) DO UPDATE SET position = excluded.position, name = excluded.name, config = excluded.config
 RETURNING id
 `
 
-type UpsertMihomoProviderParams struct {
+type UpsertProviderParams struct {
 	NULLIF   interface{} `json:"nullif"`
-	StackID  int64       `json:"stack_id"`
 	Position int64       `json:"position"`
+	Name     string      `json:"name"`
 	Config   string      `json:"config"`
 }
 
-func (q *Queries) UpsertMihomoProvider(ctx context.Context, arg UpsertMihomoProviderParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, upsertMihomoProvider,
+func (q *Queries) UpsertProvider(ctx context.Context, arg UpsertProviderParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, upsertProvider,
 		arg.NULLIF,
-		arg.StackID,
 		arg.Position,
+		arg.Name,
 		arg.Config,
 	)
 	var id int64

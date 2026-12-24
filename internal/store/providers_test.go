@@ -22,22 +22,26 @@ func TestProviderStorageKeepsState(t *testing.T) {
 	require.NoError(t, err)
 	doc, err := configdoc.Parse(data)
 	require.NoError(t, err)
-	doc.Stacks[1].Mihomo.Providers = []configdoc.Provider{{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600}}
+	doc.Providers = []configdoc.Provider{{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600}}
+	doc.Stacks[1].Mihomo.ProviderRefs = []string{"airport"}
 	doc.Stacks[1].Mihomo.Groups[0].Use = []string{"airport"}
 	require.NoError(t, st.InTx(ctx, func(q *dbq.Queries) error { return store.SaveDocument(ctx, q, doc) }))
-	id := doc.Stacks[1].Mihomo.Providers[0].ID
+	id := doc.Providers[0].ID
+	stackID := doc.Stacks[1].ID
 	require.Positive(t, id)
 	require.NoError(t, st.InTx(ctx, func(q *dbq.Queries) error {
-		return q.PutMihomoProviderState(ctx, dbq.PutMihomoProviderStateParams{ProviderID: id, ConfigHash: "hash", LastAttemptAt: 10, LastSuccessAt: 9, LastError: "failed"})
+		return q.PutMihomoProviderState(ctx, dbq.PutMihomoProviderStateParams{StackID: stackID, ProviderID: id, ConfigHash: "hash", LastAttemptAt: 10, LastSuccessAt: 9, LastError: "failed"})
 	}))
 	require.NoError(t, st.InTx(ctx, func(q *dbq.Queries) error {
 		loaded, err := store.LoadDocument(ctx, q)
 		if err != nil {
 			return err
 		}
-		require.Equal(t, id, loaded.Stacks[1].Mihomo.Providers[0].ID)
+		require.Equal(t, id, loaded.Providers[0].ID)
+		require.Equal(t, []string{"airport"}, loaded.Stacks[1].Mihomo.ProviderRefs)
 		require.Equal(t, []string{"airport"}, loaded.Stacks[1].Mihomo.Groups[0].Use)
-		loaded.Stacks[1].Mihomo.Providers[0].Name = "renamed"
+		loaded.Providers[0].Name = "renamed"
+		loaded.Stacks[1].Mihomo.ProviderRefs = []string{"renamed"}
 		loaded.Stacks[1].Mihomo.Groups[0].Use = []string{"renamed"}
 		return store.SaveDocument(ctx, q, loaded)
 	}))
@@ -47,7 +51,8 @@ func TestProviderStorageKeepsState(t *testing.T) {
 		require.Equal(t, int64(9), states[0].LastSuccessAt)
 		return err
 	}))
-	doc.Stacks[1].Mihomo.Providers = nil
+	doc.Providers = nil
+	doc.Stacks[1].Mihomo.ProviderRefs = nil
 	doc.Stacks[1].Mihomo.Groups[0].Use = nil
 	require.NoError(t, st.InTx(ctx, func(q *dbq.Queries) error { return store.SaveDocument(ctx, q, doc) }))
 	require.NoError(t, st.InTx(ctx, func(q *dbq.Queries) error {

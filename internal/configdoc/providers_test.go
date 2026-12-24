@@ -147,7 +147,102 @@ func TestProviderOmittedExportRetainsURL(t *testing.T) {
 			plan, err := configdoc.PlanImport(doc, incoming, configdoc.ImportOptions{Mode: mode, Conflict: configdoc.ConflictOverwrite, Ports: configdoc.PortsKeep})
 			require.NoError(t, err)
 			require.Empty(t, configdoc.Validate(plan.Result))
-			require.Equal(t, url, plan.Result.Stacks[plan.Result.StackByName("usa1")].Mihomo.Providers[0].URL)
+			require.Equal(t, url, plan.Result.Providers[0].URL)
+			require.Equal(t, []string{"airport"}, plan.Result.Stacks[plan.Result.StackByName("usa1")].Mihomo.ProviderRefs)
 		})
 	}
+}
+
+func parseRawMapping(t *testing.T, text string) configdoc.RawMapping {
+	t.Helper()
+	var m configdoc.RawMapping
+	require.NoError(t, yaml.Unmarshal([]byte(text), &m))
+	return m
+}
+
+func TestImportConflictRenamePropagatesGlobalRefsToStacks(t *testing.T) {
+	current := loadExampleDoc(t)
+	current.StandaloneNodes = append(current.StandaloneNodes, configdoc.StandaloneNode{
+		ID:     11,
+		Name:   "shared-node",
+		Config: parseRawMapping(t, "type: socks5\nserver: 1.1.1.1\nport: 1080\n"),
+	})
+	current.Providers = append(current.Providers, configdoc.Provider{
+		ID: 21, Name: "shared-sub", URL: "https://example.com/cur", FetchMode: "direct", Interval: 3600,
+	})
+
+	incoming := current.Clone()
+	incoming.Users = nil
+	incoming.RemoteHosts = nil
+	incoming.ManualNodes = nil
+	incoming.RemoteSources = nil
+	incoming.StandaloneNodes = []configdoc.StandaloneNode{{
+		Name:   "shared-node",
+		Config: parseRawMapping(t, "type: vmess\nserver: 2.2.2.2\nport: 443\nuuid: 11111111-1111-4111-8111-111111111111\nnetwork: ws\n"),
+	}}
+	incoming.Providers = []configdoc.Provider{{
+		Name: "shared-sub", URL: "https://example.com/inc", FetchMode: "direct", Interval: 1800,
+	}}
+	stack := incoming.Stacks[1]
+	stack.Mihomo.Upstreams = []configdoc.Upstream{{Name: "up1", Type: "node", Node: "shared-node"}}
+	stack.Mihomo.ProviderRefs = []string{"shared-sub"}
+	stack.Mihomo.Groups = []configdoc.Group{{Name: "AllProxy", Type: "select", Proxies: []string{"up1", "DIRECT"}, Use: []string{"shared-sub"}}}
+	stack.Mihomo.Rules.Final = "AllProxy"
+	stack.Mihomo.Rules.Extra = nil
+	incoming.Stacks = []configdoc.Stack{stack}
+
+	baseNodeCount := len(current.StandaloneNodes)
+	baseProvCount := len(current.Providers)
+	plan, err := configdoc.PlanImport(current, incoming, configdoc.ImportOptions{
+		Mode:     configdoc.ImportMerge,
+		Conflict: configdoc.ConflictRename,
+		Ports:    configdoc.PortsReallocConflicts,
+	})
+	require.NoError(t, err)
+	require.Empty(t, configdoc.Validate(plan.Result))
+	require.Len(t, plan.Result.StandaloneNodes, baseNodeCount+1)
+	require.Len(t, plan.Result.Providers, baseProvCount+1)
+
+	importedStack := plan.Result.Stacks[len(plan.Result.Stacks)-1]
+	require.NotEqual(t, stack.Name, importedStack.Name)
+	require.Equal(t, plan.Result.StandaloneNodes[baseNodeCount].Name, importedStack.Mihomo.Upstreams[0].Node)
+	require.Equal(t, []string{plan.Result.Providers[baseProvCount].Name}, importedStack.Mihomo.ProviderRefs)
+	require.Equal(t, []string{plan.Result.Providers[baseProvCount].Name}, importedStack.Mihomo.Groups[0].Use)
+}
+
+func TestImportReplacePreservesGlobalIDsAndEncryptsStandaloneSecrets(t *testing.T) {
+	current := loadExampleDoc(t)
+	current.StandaloneNodes = []configdoc.StandaloneNode{{
+		ID:     42,
+		Name:   "hk-ss",
+		Config: parseRawMapping(t, "type: shadowsocks\nserver: 1.2.3.4\nport: 8388\ncipher: aes-256-gcm\npassword: secret-pass\n"),
+	}}
+	current.Providers = []configdoc.Provider{{
+		ID: 99, Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600,
+	}}
+
+	subset, err := configdoc.Subset(current, configdoc.ExportScope{Scope: configdoc.ScopeAll}, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, configdoc.ApplySecrets(subset, configdoc.SecretsEncrypted, "strong-passphrase"))
+	passVal, ok := subset.StandaloneNodes[0].Config.Get("password")
+	require.True(t, ok)
+	require.Contains(t, passVal, "enc:")
+
+	raw, err := configdoc.Marshal(subset, configdoc.FormatYAML)
+	require.NoError(t, err)
+	parsed, err := configdoc.Parse(raw)
+	require.NoError(t, err)
+	require.NoError(t, configdoc.Decrypt(parsed, "strong-passphrase"))
+	plainPass, ok := parsed.StandaloneNodes[0].Config.Get("password")
+	require.True(t, ok)
+	require.Equal(t, "secret-pass", plainPass)
+
+	plan, err := configdoc.PlanImport(current, parsed, configdoc.ImportOptions{
+		Mode:     configdoc.ImportReplace,
+		Conflict: configdoc.ConflictOverwrite,
+		Ports:    configdoc.PortsKeep,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(42), plan.Result.StandaloneNodes[0].ID)
+	require.Equal(t, int64(99), plan.Result.Providers[0].ID)
 }

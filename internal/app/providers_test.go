@@ -57,11 +57,13 @@ func TestProviderUpdates(t *testing.T) {
 	require.NoError(t, err)
 	stack.Mihomo.ControllerPort, err = strconv.Atoi(port)
 	require.NoError(t, err)
-	stack.Mihomo.Providers = []configdoc.Provider{{Name: "airport", URL: "https://example.com/sub?token=do-not-leak", FetchMode: "direct", AutoUpdate: false, Interval: 60}}
+	pView, err := h.svc.CreateProvider(ctx, h.actor, configdoc.Provider{Name: "airport", URL: "https://example.com/sub?token=do-not-leak", FetchMode: "direct", AutoUpdate: false, Interval: 60})
+	require.NoError(t, err)
+	stack.Mihomo.ProviderRefs = []string{"airport"}
 	stack.Mihomo.Groups[0].Use = []string{"airport"}
 	saved, err := h.svc.UpdateStack(ctx, h.actor, stack.ID, stack)
 	require.NoError(t, err)
-	source := saved.Mihomo.Providers[0]
+	source := pView.Provider
 	name, secret = source.RuntimeName(), saved.Mihomo.ControllerSecret
 	_, err = h.svc.ListJobs(ctx)
 	require.NoError(t, err)
@@ -97,9 +99,12 @@ func TestProviderUpdates(t *testing.T) {
 
 	// Pending URL and controller credentials must not replace those used by the running core.
 	saved.Mihomo.ControllerSecret = "pending-controller-secret"
-	saved.Mihomo.Providers[0].URL = "https://example.com/new?token=pending-secret"
-	saved.Mihomo.Providers[0].AutoUpdate = true
 	_, err = h.svc.UpdateStack(ctx, h.actor, stack.ID, *saved)
+	require.NoError(t, err)
+	pendingProvider := source
+	pendingProvider.URL = "https://example.com/new?token=pending-secret"
+	pendingProvider.AutoUpdate = true
+	_, err = h.svc.UpdateProvider(ctx, h.actor, source.ID, pendingProvider)
 	require.NoError(t, err)
 	pending, err := h.svc.Pending(ctx)
 	require.NoError(t, err)
@@ -149,10 +154,12 @@ func TestProviderConcurrentUpdates(t *testing.T) {
 	require.NoError(t, err)
 	stack.Mihomo.ControllerPort, err = strconv.Atoi(port)
 	require.NoError(t, err)
-	stack.Mihomo.Providers = []configdoc.Provider{{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600}}
-	saved, err := h.svc.UpdateStack(ctx, h.actor, stack.ID, stack)
+	pView, err := h.svc.CreateProvider(context.Background(), h.actor, configdoc.Provider{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600})
 	require.NoError(t, err)
-	id := saved.Mihomo.Providers[0].ID
+	stack.Mihomo.ProviderRefs = []string{"airport"}
+	_, err = h.svc.UpdateStack(ctx, h.actor, stack.ID, stack)
+	require.NoError(t, err)
+	id := pView.ID
 	task, err := h.svc.Apply(ctx, h.actor, nil)
 	require.NoError(t, err)
 	require.Equal(t, app.TaskSucceeded, h.waitTask(t, task).Status)
@@ -180,17 +187,19 @@ func TestProviderCloneKeepsOriginalOwnership(t *testing.T) {
 	doc, err := h.svc.LoadConfig(ctx)
 	require.NoError(t, err)
 	stack := doc.Stacks[1]
-	stack.Mihomo.Providers = []configdoc.Provider{{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600}}
+	pView, err := h.svc.CreateProvider(context.Background(), h.actor, configdoc.Provider{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600})
+	require.NoError(t, err)
+	stack.Mihomo.ProviderRefs = []string{"airport"}
 	stack.Mihomo.Groups[0].Use = []string{"airport"}
 	saved, err := h.svc.UpdateStack(ctx, h.actor, stack.ID, stack)
 	require.NoError(t, err)
-	originalID := saved.Mihomo.Providers[0].ID
+	originalID := pView.ID
 	clone, err := h.svc.CloneStack(ctx, h.actor, saved.ID, "provider-clone")
 	require.NoError(t, err)
-	require.NotEqual(t, originalID, clone.Mihomo.Providers[0].ID)
+	require.Equal(t, []string{"airport"}, clone.Mihomo.ProviderRefs)
 	doc, err = h.svc.LoadConfig(ctx)
 	require.NoError(t, err)
-	require.Equal(t, originalID, doc.Stacks[doc.StackByName(stack.Name)].Mihomo.Providers[0].ID)
+	require.Equal(t, originalID, doc.Providers[doc.ProviderByName("airport")].ID)
 	require.Empty(t, configdoc.Validate(doc))
 }
 
@@ -217,8 +226,10 @@ func TestProviderLockWaitRespectsCancellation(t *testing.T) {
 	doc, err := h.svc.LoadConfig(context.Background())
 	require.NoError(t, err)
 	stack := doc.Stacks[1]
-	stack.Mihomo.Providers = []configdoc.Provider{{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600}}
-	saved, err := h.svc.UpdateStack(context.Background(), h.actor, stack.ID, stack)
+	pView, err := h.svc.CreateProvider(context.Background(), h.actor, configdoc.Provider{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600})
+	require.NoError(t, err)
+	stack.Mihomo.ProviderRefs = []string{"airport"}
+	_, err = h.svc.UpdateStack(context.Background(), h.actor, stack.ID, stack)
 	require.NoError(t, err)
 	checker := &providerBlockingChecker{started: make(chan struct{}), release: make(chan struct{})}
 	h.svc.Checker = checker
@@ -232,7 +243,7 @@ func TestProviderLockWaitRespectsCancellation(t *testing.T) {
 		if status {
 			_, err = h.svc.ListStackProviders(ctx, stack.ID)
 		} else {
-			err = h.svc.UpdateStackProvider(ctx, h.actor, stack.ID, saved.Mihomo.Providers[0].ID)
+			err = h.svc.UpdateStackProvider(ctx, h.actor, stack.ID, pView.ID)
 		}
 		cancel()
 		require.ErrorIs(t, err, context.DeadlineExceeded)

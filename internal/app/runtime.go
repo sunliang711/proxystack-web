@@ -205,7 +205,7 @@ func (s *Service) apply(ctx context.Context, actor Actor, only []string, logf Lo
 			case errors.Is(err, runtime.ErrBinaryMissing):
 				logf("跳过 %s %s 的配置检查：%s 尚未安装", name, component, component)
 			case err != nil:
-				if component == units.Mihomo && len(doc.Stacks[doc.StackByName(name)].Mihomo.Providers) > 0 {
+				if component == units.Mihomo && len(configdoc.StackProviders(doc, doc.Stacks[doc.StackByName(name)])) > 0 {
 					return fmt.Errorf("Mihomo rejected provider configuration; check subscription fields, filters and core compatibility")
 				}
 				return err

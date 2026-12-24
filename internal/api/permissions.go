@@ -8,6 +8,7 @@ func viewerOperationAllowed(operation string) bool {
 		"getSystemInfo", "getSettings", "listUsers", "getUser", "listStacks", "getStack", "checkPort", "listRevisions",
 		"listManualNodes", "listRemoteSources", "getTemplates", "getSubscriptionBundleStatus", "getSSHPublishIdentity", "listSubscriptionPublishTargets",
 		"getPanelSSHIdentity", "listRemoteHosts", "getRemoteHost",
+		"listStandaloneNodes", "listProviders", "listGlobalProviderNodes",
 		"getDeps", "listDepReleases", "checkSelfUpdate", "getSelfUpgradeSchedule",
 		"getPending", "getRuntimeStatus", "listTasks", "getTask", "listTaskCenter", "getTaskCenterDetail", "events", "streamLogs",
 		"getAccessFavicon", "listManualIcons", "getAccessStatus", "listAccessDomains", "listAccessDomainUsers", "listUserAccessDomains", "exportAccessDomains",

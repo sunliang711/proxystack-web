@@ -104,8 +104,9 @@ func TestNativeProviderDownloads(t *testing.T) {
 				require.NoError(t, err)
 				doc.Settings.DownloadProxy = configdoc.DownloadProxySettings{Mode: "custom", Protocol: mode, Host: host, Port: proxyPort, Username: "user", Password: "password", RemoteDNS: true}
 			}
+			doc.Providers = append(doc.Providers, source)
 			stack := &doc.Stacks[1]
-			stack.Mihomo.Providers = []configdoc.Provider{source}
+			stack.Mihomo.ProviderRefs = []string{source.Name}
 			stack.Mihomo.Groups[0].Proxies = nil
 			stack.Mihomo.Groups[0].Use = []string{source.Name}
 			require.Empty(t, configdoc.Validate(doc))
@@ -151,8 +152,9 @@ func TestNativeProviderDownloads(t *testing.T) {
 				require.True(t, proxyAuthenticated.Load(), "proxy authentication was used")
 			}
 			// Read details through the application using the cache produced by the real core.
-			stack.Mihomo.Providers[0].ID = 0
+			doc.Providers[len(doc.Providers)-1].ID = 0
 			require.NoError(t, h.svc.Store.InTx(context.Background(), func(q *dbq.Queries) error { return store.SaveDocument(context.Background(), q, doc) }))
+			providerID := doc.Providers[len(doc.Providers)-1].ID
 			cachePath := filepath.Join(h.svc.Layout.MihomoWorkDir(stack.Name), source.CachePath())
 			require.NoError(t, os.MkdirAll(filepath.Dir(cachePath), 0o750))
 			initialCache, err := os.ReadFile(filepath.Join(dir, source.CachePath()))
@@ -161,11 +163,11 @@ func TestNativeProviderDownloads(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Dir(h.svc.Layout.GeneratedMihomo(stack.Name)), 0o750))
 			require.NoError(t, os.WriteFile(h.svc.Layout.GeneratedMihomo(stack.Name), content, 0o600))
 			require.NoError(t, h.svc.Units.Start(context.Background(), units.Name(units.Mihomo, stack.Name)))
-			nodes, err := h.svc.ListProviderNodes(context.Background(), stack.ID, stack.Mihomo.Providers[0].ID)
+			nodes, err := h.svc.ListProviderNodes(context.Background(), stack.ID, providerID)
 			require.NoError(t, err)
 			require.Len(t, nodes, 1)
 			require.Equal(t, "127.0.0.1", nodes[0].Server)
-			details, err := h.svc.GetProviderNodeDetails(context.Background(), h.actor, stack.ID, stack.Mihomo.Providers[0].ID, nodes[0].Key, false)
+			details, err := h.svc.GetProviderNodeDetails(context.Background(), h.actor, stack.ID, providerID, nodes[0].Key, false)
 			require.NoError(t, err)
 			require.Contains(t, details.Config, "HK-good")
 			initialRequests := requests.Load()

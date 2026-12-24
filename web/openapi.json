@@ -1634,6 +1634,8 @@
               "user",
               "stack",
               "remote_host",
+              "standalone_node",
+              "provider",
               "manual_node",
               "remote_source",
               "templates",
@@ -2348,6 +2350,130 @@
         },
         "type": "object"
       },
+      "GlobalProviderNodeDetailsInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "reveal": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "reveal"
+        ],
+        "type": "object"
+      },
+      "GlobalProviderView": {
+        "additionalProperties": false,
+        "properties": {
+          "applied_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "auto_update": {
+            "type": "boolean"
+          },
+          "can_inspect": {
+            "type": "boolean"
+          },
+          "direct_nodes": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderDirectNode"
+            },
+            "type": "array"
+          },
+          "exclude_filter": {
+            "type": "string"
+          },
+          "fetch_mode": {
+            "enum": [
+              "direct",
+              "system"
+            ],
+            "type": "string"
+          },
+          "filter": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "interval": {
+            "format": "int64",
+            "maximum": 2592000,
+            "minimum": 60,
+            "type": "integer"
+          },
+          "last_attempt_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last_success_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "node_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending": {
+            "type": "boolean"
+          },
+          "running_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "stack_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "stacks": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderStackStatus"
+            },
+            "type": "array"
+          },
+          "updating": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stack_count",
+          "running_count",
+          "applied_count",
+          "can_inspect",
+          "pending",
+          "updating",
+          "node_count",
+          "last_attempt_at",
+          "last_success_at",
+          "last_error",
+          "stacks",
+          "name",
+          "url",
+          "fetch_mode",
+          "auto_update",
+          "interval",
+          "filter",
+          "exclude_filter"
+        ],
+        "type": "object"
+      },
       "Group": {
         "additionalProperties": false,
         "properties": {
@@ -2557,6 +2683,8 @@
               "user",
               "stack",
               "remote_host",
+              "standalone_node",
+              "provider",
               "manual_node",
               "remote_source",
               "templates",
@@ -3594,6 +3722,12 @@
             ],
             "type": "string"
           },
+          "provider_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "providers": {
             "items": {
               "$ref": "#/components/schemas/Provider"
@@ -4456,6 +4590,30 @@
         ],
         "type": "object"
       },
+      "PromoteRemoteHostUpstreamInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "name_hint": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "remote_client": {
+            "type": "string"
+          },
+          "remote_host": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "remote_host"
+        ],
+        "type": "object"
+      },
       "Provider": {
         "additionalProperties": false,
         "properties": {
@@ -4531,6 +4689,21 @@
         ],
         "type": "object"
       },
+      "ProviderDirectNodesInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "direct_nodes": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderDirectNode"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "direct_nodes"
+        ],
+        "type": "object"
+      },
       "ProviderNodeDetails": {
         "additionalProperties": false,
         "properties": {
@@ -4594,6 +4767,75 @@
           "type",
           "server",
           "port"
+        ],
+        "type": "object"
+      },
+      "ProviderSecret": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url"
+        ],
+        "type": "object"
+      },
+      "ProviderStackStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "type": "boolean"
+          },
+          "last_attempt_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last_success_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "node_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending": {
+            "type": "boolean"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "stack_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "stack_name": {
+            "type": "string"
+          },
+          "updating": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stack_id",
+          "stack_name",
+          "running",
+          "applied",
+          "pending",
+          "updating",
+          "node_count",
+          "last_attempt_at",
+          "last_success_at",
+          "last_error"
         ],
         "type": "object"
       },
@@ -6871,6 +7113,61 @@
         ],
         "type": "object"
       },
+      "StandaloneNode": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "config"
+        ],
+        "type": "object"
+      },
+      "StandaloneNodeView": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "referenced_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "referenced_by",
+          "name",
+          "config"
+        ],
+        "type": "object"
+      },
       "SubDeployRequest": {
         "additionalProperties": false,
         "properties": {
@@ -7894,7 +8191,7 @@
         "properties": {
           "config": {
             "additionalProperties": true,
-            "description": "type=raw 时的 mihomo 节点字段",
+            "description": "兼容旧格式 type=raw 时的 mihomo 节点字段",
             "type": [
               "object",
               "null"
@@ -7918,6 +8215,10 @@
           "name": {
             "type": "string"
           },
+          "node": {
+            "description": "node 类型的目标独立节点名",
+            "type": "string"
+          },
           "profile": {
             "description": "引用用户的档案；空表示 default",
             "type": "string"
@@ -7936,6 +8237,7 @@
           },
           "type": {
             "enum": [
+              "node",
               "raw",
               "xray-inbound",
               "xray-socks5",
@@ -7952,8 +8254,7 @@
           "name",
           "type",
           "stack",
-          "inbound",
-          "config"
+          "inbound"
         ],
         "type": "object"
       },
@@ -7967,6 +8268,9 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "node": {
             "type": "string"
           },
           "protocol": {
@@ -7986,6 +8290,7 @@
           },
           "type": {
             "enum": [
+              "node",
               "raw",
               "xray-inbound",
               "xray-socks5",
@@ -11796,6 +12101,450 @@
         ]
       }
     },
+    "/api/providers": {
+      "get": {
+        "operationId": "listProviders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GlobalProviderView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "全局订阅来源列表",
+        "tags": [
+          "providers"
+        ]
+      },
+      "post": {
+        "operationId": "createProvider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Provider"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalProviderView"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "新建订阅来源",
+        "tags": [
+          "providers"
+        ]
+      }
+    },
+    "/api/providers/secrets": {
+      "get": {
+        "operationId": "getProviderSecrets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderSecret"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "查看订阅来源明文地址（记入审计日志）",
+        "tags": [
+          "providers"
+        ]
+      }
+    },
+    "/api/providers/{id}": {
+      "delete": {
+        "operationId": "deleteProvider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "删除订阅来源",
+        "tags": [
+          "providers"
+        ]
+      },
+      "put": {
+        "operationId": "updateProvider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Provider"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalProviderView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "更新订阅来源",
+        "tags": [
+          "providers"
+        ]
+      }
+    },
+    "/api/providers/{id}/direct-nodes": {
+      "put": {
+        "operationId": "updateProviderDirectNodes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderDirectNodesInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalProviderView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "更新全局订阅来源勾选的直连节点",
+        "tags": [
+          "providers"
+        ]
+      }
+    },
+    "/api/providers/{id}/nodes": {
+      "get": {
+        "operationId": "listGlobalProviderNodes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderNodeSummary"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "查看全局订阅来源的实时节点列表",
+        "tags": [
+          "providers"
+        ]
+      }
+    },
+    "/api/providers/{id}/nodes/detail": {
+      "post": {
+        "operationId": "getGlobalProviderNodeDetails",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalProviderNodeDetailsInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderNodeDetails"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "查看全局订阅来源单节点详情，查看凭据记入审计",
+        "tags": [
+          "providers"
+        ]
+      }
+    },
+    "/api/providers/{id}/update": {
+      "post": {
+        "operationId": "updateProviderRuntime",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "在已引用的运行中 Stack 上更新订阅",
+        "tags": [
+          "providers"
+        ]
+      }
+    },
     "/api/remote-hosts": {
       "get": {
         "operationId": "listRemoteHosts",
@@ -11879,6 +12628,59 @@
         ]
       }
     },
+    "/api/remote-hosts/promote-upstream": {
+      "post": {
+        "operationId": "promoteRemoteHostUpstream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoteRemoteHostUpstreamInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandaloneNodeView"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "将远端主机上游创建为全局独立节点（记入审计日志）",
+        "tags": [
+          "remote-hosts"
+        ]
+      }
+    },
     "/api/remote-hosts/resolve-upstream": {
       "post": {
         "operationId": "resolveRemoteHostUpstream",
@@ -11926,7 +12728,7 @@
             "session": []
           }
         ],
-        "summary": "将远端主机上游解析为外部节点配置（记入审计日志）",
+        "summary": "将远端主机上游解析为独立节点配置（记入审计日志）",
         "tags": [
           "remote-hosts"
         ]
@@ -14308,6 +15110,231 @@
         "summary": "Stack 的用量和日用量趋势，可指定用户",
         "tags": [
           "traffic"
+        ]
+      }
+    },
+    "/api/standalone-nodes": {
+      "get": {
+        "operationId": "listStandaloneNodes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StandaloneNodeView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "独立节点列表",
+        "tags": [
+          "standalone-nodes"
+        ]
+      },
+      "post": {
+        "operationId": "createStandaloneNode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StandaloneNode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandaloneNodeView"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "新建独立节点",
+        "tags": [
+          "standalone-nodes"
+        ]
+      }
+    },
+    "/api/standalone-nodes/secrets": {
+      "get": {
+        "operationId": "getStandaloneNodeSecrets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StandaloneNode"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "查看独立节点明文凭据（记入审计日志）",
+        "tags": [
+          "standalone-nodes"
+        ]
+      }
+    },
+    "/api/standalone-nodes/{id}": {
+      "delete": {
+        "operationId": "deleteStandaloneNode",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "删除独立节点",
+        "tags": [
+          "standalone-nodes"
+        ]
+      },
+      "put": {
+        "operationId": "updateStandaloneNode",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StandaloneNode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandaloneNodeView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "更新独立节点",
+        "tags": [
+          "standalone-nodes"
         ]
       }
     },

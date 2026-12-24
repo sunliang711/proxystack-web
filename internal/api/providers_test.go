@@ -47,10 +47,12 @@ func TestProviderNodeDetailAPI(t *testing.T) {
 	require.NoError(t, err)
 	stack, err := h.svc.CreateStack(ctx, app.Actor{Name: "admin"}, configdoc.NewStackOptions{Template: "pair", Name: "nodes"})
 	require.NoError(t, err)
-	stack.Mihomo.Providers = []configdoc.Provider{{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600}}
+	pView, err := h.svc.CreateProvider(ctx, app.Actor{Name: "admin"}, configdoc.Provider{Name: "airport", URL: "https://example.com/sub", FetchMode: "direct", Interval: 3600})
+	require.NoError(t, err)
+	stack.Mihomo.ProviderRefs = []string{"airport"}
 	stack, err = h.svc.UpdateStack(ctx, app.Actor{Name: "admin"}, stack.ID, *stack)
 	require.NoError(t, err)
-	source := stack.Mihomo.Providers[0]
+	source := pView.Provider
 	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"providers":{"%s":{"proxies":[{"name":"%s | node","type":"Trojan"}]}}}`, source.RuntimeName(), source.RuntimeName())
 	}))
@@ -96,21 +98,36 @@ func TestProviderAPI(t *testing.T) {
 	created := h.mustDo(http.MethodPost, "/api/stacks", map[string]any{"template": "pair", "name": "edge1", "labels": []string{}, "members": []string{}}, http.StatusCreated)
 	id := int64(created["id"].(float64))
 	path := fmt.Sprintf("/api/stacks/%d", id)
+	createdProvider := h.mustDo(http.MethodPost, "/api/providers", map[string]any{
+		"name": "airport", "url": "https://example.com/sub?token=secret", "fetch_mode": "direct",
+		"auto_update": false, "interval": 3600, "filter": "(?i)HK", "exclude_filter": "expired",
+	}, http.StatusCreated)
+	require.Equal(t, configdoc.MaskedValue, createdProvider["url"])
+	providerID := int64(createdProvider["id"].(float64))
+
+	// 未被启用的 Stack 引用时查看实时节点返回提示文案。
+	resp, unrefErr := h.do(http.MethodGet, fmt.Sprintf("/api/providers/%d/nodes", providerID), nil)
+	require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+	require.Contains(t, fmt.Sprint(unrefErr), "被启用的 Stack 引用后可查看实时节点")
+
 	stack := h.mustDo(http.MethodGet, path, nil, http.StatusOK)
-	stack["mihomo"].(map[string]any)["providers"] = []map[string]any{{"name": "airport", "url": "https://example.com/sub?token=secret", "fetch_mode": "direct", "auto_update": false, "interval": 3600, "filter": "(?i)HK", "exclude_filter": "expired"}}
-	response := h.mustDo(http.MethodPut, path, stack, http.StatusOK)
-	provider := response["mihomo"].(map[string]any)["providers"].([]any)[0].(map[string]any)
-	require.Equal(t, configdoc.MaskedValue, provider["url"])
-	providerID := int64(provider["id"].(float64))
-	provider["name"] = "renamed"
-	h.mustDo(http.MethodPut, path, response, http.StatusOK)
+	stack["mihomo"].(map[string]any)["provider_refs"] = []string{"airport"}
+	h.mustDo(http.MethodPut, path, stack, http.StatusOK)
+
+	providerBody := map[string]any{
+		"name": "renamed", "url": configdoc.MaskedValue, "fetch_mode": "direct",
+		"auto_update": false, "interval": 3600, "filter": "(?i)HK", "exclude_filter": "expired",
+	}
+	h.mustDo(http.MethodPut, fmt.Sprintf("/api/providers/%d", providerID), providerBody, http.StatusOK)
 	doc, err := h.svc.LoadConfig(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, "https://example.com/sub?token=secret", doc.Stacks[0].Mihomo.Providers[0].URL)
-	provider["filter"] = "["
-	resp, invalid := h.do(http.MethodPut, path, response)
+	require.Equal(t, "https://example.com/sub?token=secret", doc.Providers[0].URL)
+	require.Equal(t, []string{"renamed"}, doc.Stacks[0].Mihomo.ProviderRefs)
+
+	providerBody["filter"] = "["
+	resp, invalid := h.do(http.MethodPut, fmt.Sprintf("/api/providers/%d", providerID), providerBody)
 	require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
-	require.Contains(t, errorLocations(invalid)[0], "mihomo.providers[0].filter")
+	require.Contains(t, errorLocations(invalid)[0], "filter")
 	updatePath := fmt.Sprintf("%s/providers/%d/update", path, providerID)
 	csrf := h.csrf
 	h.csrf = ""

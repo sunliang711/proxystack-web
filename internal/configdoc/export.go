@@ -46,12 +46,17 @@ func Subset(doc *Document, scope ExportScope, exportedAt time.Time) (*Document, 
 		out.Users = source.Users
 		out.Stacks = source.Stacks
 		out.RemoteHosts = source.RemoteHosts
+		out.StandaloneNodes = source.StandaloneNodes
+		out.Providers = source.Providers
 		out.ManualNodes = source.ManualNodes
 		out.RemoteSources = source.RemoteSources
 		out.Templates = source.Templates
 		out.Safekeep = source.Safekeep
 	case ScopeStacks:
 		users := []string{}
+		nodeRefs := []string{}
+		providerRefs := []string{}
+		remoteHostRefs := []string{}
 		for _, name := range scope.Stacks {
 			index := source.StackByName(name)
 			if index < 0 {
@@ -64,10 +69,21 @@ func Subset(doc *Document, scope ExportScope, exportedAt time.Time) (*Document, 
 					users = append(users, user)
 				}
 			}
+			for _, ref := range stack.Mihomo.ProviderRefs {
+				if !slices.Contains(providerRefs, ref) {
+					providerRefs = append(providerRefs, ref)
+				}
+			}
 			// Referenced connection accounts belong to the exported stack's dependencies too.
 			for _, upstream := range stack.Mihomo.Upstreams {
-				if upstream.IsInboundReference() && upstream.User != "" && !slices.Contains(users, upstream.User) {
+				if (upstream.IsInboundReference() || upstream.IsRemoteHostReference()) && upstream.User != "" && !slices.Contains(users, upstream.User) {
 					users = append(users, upstream.User)
+				}
+				if upstream.IsStandaloneNodeReference() && upstream.Node != "" && !slices.Contains(nodeRefs, upstream.Node) {
+					nodeRefs = append(nodeRefs, upstream.Node)
+				}
+				if upstream.IsRemoteHostReference() && upstream.RemoteHost != "" && !slices.Contains(remoteHostRefs, upstream.RemoteHost) {
+					remoteHostRefs = append(remoteHostRefs, upstream.RemoteHost)
 				}
 			}
 			for _, inbound := range stack.Xray.Inbounds {
@@ -76,6 +92,21 @@ func Subset(doc *Document, scope ExportScope, exportedAt time.Time) (*Document, 
 						users = append(users, ref.User)
 					}
 				}
+			}
+		}
+		for _, node := range source.StandaloneNodes {
+			if slices.Contains(nodeRefs, node.Name) {
+				out.StandaloneNodes = append(out.StandaloneNodes, node)
+			}
+		}
+		for _, provider := range source.Providers {
+			if slices.Contains(providerRefs, provider.Name) {
+				out.Providers = append(out.Providers, provider)
+			}
+		}
+		for _, host := range source.RemoteHosts {
+			if slices.Contains(remoteHostRefs, host.Name) {
+				out.RemoteHosts = append(out.RemoteHosts, host)
 			}
 		}
 		if scope.IncludeReferencedUsers {
@@ -117,6 +148,12 @@ func Subset(doc *Document, scope ExportScope, exportedAt time.Time) (*Document, 
 	}
 	for index := range out.RemoteHosts {
 		clearRemoteHostIDs(&out.RemoteHosts[index])
+	}
+	for index := range out.StandaloneNodes {
+		out.StandaloneNodes[index].ID = 0
+	}
+	for index := range out.Providers {
+		out.Providers[index].ID = 0
 	}
 	for index := range out.ManualNodes {
 		out.ManualNodes[index].ID = 0
