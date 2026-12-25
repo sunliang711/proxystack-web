@@ -147,6 +147,15 @@ func TestRemoteHostLifecycleClientsTrafficAndIntegrations(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, appliedView.Pending)
 
+	// 验证 VMess-WS-TLS 直连订阅已进入 alice 的 Clash 与 Surge 预览，且包含 tls 与 servername/sni。
+	vmessClashPreview, err := h.svc.PreviewSubscription(ctx, h.alice(t).ID, "clash", nil)
+	require.NoError(t, err)
+	require.Contains(t, vmessClashPreview, "name: yang vmess\n    type: vmess\n    server: bwgusa.rustez.cc\n    port: 443\n")
+	require.Contains(t, vmessClashPreview, "    tls: true\n    servername: bwgusa.rustez.cc\n")
+	vmessSurgePreview, err := h.svc.PreviewSubscription(ctx, h.alice(t).ID, "surge", nil)
+	require.NoError(t, err)
+	require.Contains(t, vmessSurgePreview, "yang vmess = vmess, bwgusa.rustez.cc, 443, username="+h.alice(t).UUID+", network=ws, vmess-aead=true, tls=true, sni=bwgusa.rustez.cc, ws=true, ws-path=/vmess-websocket, ws-headers=Host:bwgusa.rustez.cc")
+
 	// 4. 添加/删除独立客户端会立即触发 HandlerService 热更新，并可导出配置片段。
 	withGuest, err := h.svc.AddRemoteHostClient(ctx, actor, yangView.ID, configdoc.RemoteHostClient{
 		Email:   "guest1",

@@ -1048,3 +1048,39 @@ func TestVlessRealitySubscriptionRendering(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, surgeOut, "reality.example.com")
 }
+
+// TestStandardVmessTLSSubscriptionRendering 验证非 direct 的 VMess TLS 节点（如远端主机直连订阅）会正确输出 tls 与 servername/sni。
+func TestStandardVmessTLSSubscriptionRendering(t *testing.T) {
+	tls := true
+	udp := true
+	node := subgen.Node{
+		ID:         "remote:yang:alice",
+		User:       "alice",
+		Protocol:   "vmess",
+		Server:     "bwgusa.rustez.cc",
+		Port:       443,
+		Tag:        "remote:yang:alice",
+		Remark:     "yang vmess",
+		UUID:       "11111111-1111-4111-8111-111111111111",
+		Network:    "ws",
+		TLS:        &tls,
+		ServerName: "bwgusa.rustez.cc",
+		UDP:        &udp,
+		WSOpts: &domain.WebSocketOptions{
+			Path:    "/vmess-websocket",
+			Headers: map[string]string{"Host": "bwgusa.rustez.cc"},
+		},
+	}
+	index, err := subgen.BuildIndex([]subgen.Node{node}, []string{"local"}, subgen.Access{Type: "none"}, fixedGeneratedAt)
+	require.NoError(t, err)
+
+	clashOut, err := subgen.Render(subgen.FormatClash, index, "alice", "", subgen.SurgeManaged{})
+	require.NoError(t, err)
+	require.Contains(t, clashOut, "name: yang vmess\n    type: vmess\n    server: bwgusa.rustez.cc\n    port: 443\n")
+	require.Contains(t, clashOut, "    tls: true\n    servername: bwgusa.rustez.cc\n")
+	require.Contains(t, clashOut, "    ws-opts:\n      path: /vmess-websocket\n")
+
+	surgeOut, err := subgen.Render(subgen.FormatSurge, index, "alice", "", subgen.SurgeManaged{})
+	require.NoError(t, err)
+	require.Contains(t, surgeOut, "yang vmess = vmess, bwgusa.rustez.cc, 443, username=11111111-1111-4111-8111-111111111111, network=ws, vmess-aead=true, tls=true, sni=bwgusa.rustez.cc, ws=true, ws-path=/vmess-websocket, ws-headers=Host:bwgusa.rustez.cc")
+}

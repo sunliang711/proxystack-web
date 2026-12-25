@@ -213,6 +213,12 @@ func RenderClashProxy(node Node) *yaml.Node {
 			yamlPair("cipher", yamlString("auto")),
 			yamlPair("network", yamlString(node.Network)),
 		)
+		if node.TLS != nil {
+			pairs = append(pairs, yamlPair("tls", yamlBool(*node.TLS)))
+		}
+		if node.ServerName != "" {
+			pairs = append(pairs, yamlPair("servername", yamlString(node.ServerName)))
+		}
 		if node.WSOpts != nil {
 			pairs = append(pairs, yamlPair("ws-opts", websocketOptionsToYAML(node.WSOpts)))
 		}
@@ -349,6 +355,12 @@ func RenderSurgeProxy(node Node) string {
 			"username=" + node.UUID,
 			"network=" + node.Network,
 			"vmess-aead=true",
+		}
+		if node.TLS != nil && *node.TLS {
+			parts = append(parts, "tls=true")
+		}
+		if node.ServerName != "" {
+			parts = append(parts, "sni="+node.ServerName)
 		}
 		if nodeUsesWebSocket(node) {
 			parts = append(parts, "ws=true")
