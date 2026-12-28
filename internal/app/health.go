@@ -24,10 +24,11 @@ const (
 )
 
 const (
-	backupStaleAfter = 3 * 24 * time.Hour
-	collectStale     = 2 * time.Minute
-	diskWarnBytes    = 5 << 30
-	diskFailBytes    = 1 << 30
+	backupStaleAfter   = 3 * 24 * time.Hour
+	collectStale       = 2 * time.Minute
+	collectGracePeriod = 5 * time.Minute
+	diskWarnBytes      = 5 << 30
+	diskFailBytes      = 1 << 30
 )
 
 // HealthCheck 是一个检查项。
@@ -219,19 +220,40 @@ func (s *Service) checkCollector(ctx context.Context) []HealthCheck {
 	if !settings.Traffic.Enabled {
 		return []HealthCheck{{Group: "流量", Title: "采集器", Status: HealthWarn, Detail: "流量监控未开启，用量和阈值不生效", Hint: "在「系统设置 → 流量」中开启"}}
 	}
+	interval := time.Duration(settings.Traffic.Interval) * time.Second
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	staleAfter := max(collectStale, 3*interval)
+	graceAfter := max(collectGracePeriod, 3*interval)
+
 	s.traffic.mu.Lock()
 	defer s.traffic.mu.Unlock()
 	out := []HealthCheck{}
 	now := s.Now()
 	for _, status := range s.traffic.statuses {
 		check := HealthCheck{Group: "流量", Title: "采集：" + status.Stack, Status: HealthOK, Detail: "最近采集 " + status.LastAt.Format(time.DateTime)}
-		// xray 未运行由 unit 状态一项告警；未开启统计接口是配置问题，只提示不告警。
-		check.alert = status.Error != collectNotRunning && status.Error != collectNoStats
 		switch {
-		case status.Error != "":
+		case status.Error == collectNotRunning || status.Error == collectNoStats:
+			// xray 未运行由 unit 状态一项告警；未开启统计接口是配置问题，只提示不告警。
 			check.Status, check.Detail = HealthWarn, status.Error
-		case now.Sub(status.LastAt) > collectStale:
-			check.Status, check.Detail = HealthWarn, "超过两分钟没有采集"
+		case status.Error != "":
+			failingSince := s.traffic.failingSince[status.StackID]
+			// 短时采集失败期间计数器仍在累积，恢复后会补采；仅持续超过宽限期才告警。
+			if failingSince.IsZero() || now.Sub(failingSince) < graceAfter {
+				if lastOK := s.traffic.lastSuccess[status.StackID]; !lastOK.IsZero() {
+					check.Detail = fmt.Sprintf("最近成功 %s（本次失败暂未告警：%s）", lastOK.Format(time.DateTime), status.Error)
+				} else {
+					check.Detail = fmt.Sprintf("采集重试中（持续异常 %s 后告警：%s）", graceAfter.Round(time.Second), status.Error)
+				}
+			} else {
+				check.Status, check.Detail, check.alert = HealthWarn, status.Error, true
+			}
+		case now.Sub(status.LastAt) > staleAfter:
+			check.Status, check.Detail, check.alert = HealthWarn, "超过两分钟没有采集", true
+			if staleAfter > collectStale {
+				check.Detail = fmt.Sprintf("超过 %s 没有采集", staleAfter.Round(time.Second))
+			}
 		}
 		out = append(out, check)
 	}

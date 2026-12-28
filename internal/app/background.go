@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"time"
 
@@ -36,6 +37,9 @@ func (s *Service) StartBackground(ctx context.Context) error {
 	go func() {
 		defer s.background.Done()
 		s.runTraffic(ctx)
+		if closer, ok := s.RemoteHost.(io.Closer); ok {
+			_ = closer.Close()
+		}
 	}()
 	s.background.Add(1)
 	go func() {

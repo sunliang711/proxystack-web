@@ -99,7 +99,7 @@ func New(st *store.Store, layout paths.Layout) *Service {
 		Events:       events.New(),
 		SubPublisher: subpublish.SSHClient{},
 		SubDeployer:  subpublish.SSHClient{},
-		RemoteHost:   remotehost.SSHClient{},
+		RemoteHost:   remotehost.NewSSHClient(),
 	}
 }
 

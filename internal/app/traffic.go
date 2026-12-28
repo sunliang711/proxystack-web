@@ -31,6 +31,8 @@ const (
 	dailySeriesDays = 30
 	// topUsers 是总览页用量排行的人数。
 	topUsers = 10
+	// remoteStatsTimeout 是单台远端主机执行流量采集（含必要时的 SSH 重拨）的超时时间。
+	remoteStatsTimeout = 15 * time.Second
 )
 
 // 采集状态中不属于采集故障的两种原因。
@@ -77,8 +79,10 @@ type trafficState struct {
 	pending   map[traffic.Key]traffic.Bytes
 	users     map[int64]traffic.Bytes
 	live      []LivePoint
-	statuses  map[int64]CollectStatus
-	lastAt    time.Time
+	statuses     map[int64]CollectStatus
+	lastSuccess  map[int64]time.Time
+	failingSince map[int64]time.Time
+	lastAt       time.Time
 	targetKey string
 	targets   []collectTarget
 
@@ -280,6 +284,30 @@ func (s *Service) collectTraffic(ctx context.Context) {
 		}
 	}
 	s.traffic.statuses = statuses
+	if s.traffic.lastSuccess == nil {
+		s.traffic.lastSuccess = map[int64]time.Time{}
+	}
+	if s.traffic.failingSince == nil {
+		s.traffic.failingSince = map[int64]time.Time{}
+	}
+	for id, st := range statuses {
+		if st.Error == "" {
+			s.traffic.lastSuccess[id] = now
+			delete(s.traffic.failingSince, id)
+		} else if s.traffic.failingSince[id].IsZero() {
+			s.traffic.failingSince[id] = now
+		}
+	}
+	for id := range s.traffic.failingSince {
+		if _, ok := statuses[id]; !ok {
+			delete(s.traffic.failingSince, id)
+		}
+	}
+	for id := range s.traffic.lastSuccess {
+		if _, ok := statuses[id]; !ok {
+			delete(s.traffic.lastSuccess, id)
+		}
+	}
 	if !s.traffic.lastAt.IsZero() {
 		if elapsed := int64(now.Sub(s.traffic.lastAt).Seconds()); elapsed > 0 {
 			point.Up, point.Down = total.Up/elapsed, total.Down/elapsed
@@ -729,14 +757,14 @@ func (s *Service) collectRemoteHostTraffic(ctx context.Context, now time.Time, k
 	}
 	results := make([]queryRes, len(targets))
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 4)
+	sem := make(chan struct{}, max(4, min(len(targets), 16)))
 	for i, target := range targets {
 		wg.Add(1)
 		go func(idx int, t remoteTarget) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			qCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			qCtx, cancel := context.WithTimeout(ctx, remoteStatsTimeout)
 			defer cancel()
 			stats, qErr := s.RemoteHost.QueryStats(qCtx, identity, remoteEndpoint(t.host), t.host.APIPort)
 			results[idx] = queryRes{target: t, stats: stats, err: qErr}

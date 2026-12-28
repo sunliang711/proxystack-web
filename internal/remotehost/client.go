@@ -29,7 +29,22 @@ var legacyTrafficUnits = []string{
 }
 
 // SSHClient 通过 SSH 管理远端 Ubuntu/Debian 主机上的 Xray 实例与流量采集。
-type SSHClient struct{}
+type SSHClient struct {
+	pool *sshPool
+}
+
+// NewSSHClient 创建带 SSH 连接复用的远端主机客户端。
+func NewSSHClient() *SSHClient {
+	return &SSHClient{pool: newSSHPool()}
+}
+
+// Close 关闭连接池中复用的 SSH 连接。
+func (c SSHClient) Close() error {
+	if c.pool != nil {
+		c.pool.closeAll()
+	}
+	return nil
+}
 
 // Inspect 通过单次 SSH 会话批量探测远端主机的系统、权限、Xray/Nginx 状态、存量实例和遗留 xray-traffic 定时器。
 func (SSHClient) Inspect(ctx context.Context, identity sshutil.Identity, endpoint sshutil.Endpoint) (*InspectResult, error) {
@@ -707,9 +722,12 @@ fi
 }
 
 // QueryStats 通过 SSH 执行远端 xray api statsquery -reset=true 并解析计数。
-func (SSHClient) QueryStats(ctx context.Context, identity sshutil.Identity, endpoint sshutil.Endpoint, apiPort int) ([]xrayapi.Stat, error) {
+func (c SSHClient) QueryStats(ctx context.Context, identity sshutil.Identity, endpoint sshutil.Endpoint, apiPort int) ([]xrayapi.Stat, error) {
 	if apiPort <= 0 {
 		apiPort = DefaultAPIPort
+	}
+	if c.pool != nil {
+		return c.pool.queryStats(ctx, identity, endpoint, apiPort)
 	}
 	conn, err := sshutil.Connect(ctx, identity, endpoint, nil)
 	if err != nil {

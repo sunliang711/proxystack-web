@@ -263,3 +263,86 @@ func TestHealthAlertDiskEscalationAndFreeze(t *testing.T) {
 	require.Contains(t, bodies[2], configdoc.EventHealthRecovered)
 	require.Contains(t, bodies[2], "当前：6.00 GB")
 }
+
+// TestHealthAlertCollectorGracePeriod 验证采集短时失败在宽限期内不告警，持续超过宽限期才告警并在恢复后通知。
+func TestHealthAlertCollectorGracePeriod(t *testing.T) {
+	ctx := context.Background()
+	h := newTrafficHarness(t)
+	enableHealthMail(t, h)
+	writeBackup(t, h, h.now.Add(-time.Hour))
+
+	collectorBodies := func() []string {
+		out := []string{}
+		for _, body := range healthBodies(t, h) {
+			if strings.Contains(body, "流量 / 采集：usa1") {
+				out = append(out, body)
+			}
+		}
+		return out
+	}
+	collectorCheck := func() app.HealthCheck {
+		for _, check := range h.svc.HealthChecks(ctx) {
+			if check.Title == "采集：usa1" {
+				return check
+			}
+		}
+		t.Fatal("missing usa1 collector check")
+		return app.HealthCheck{}
+	}
+
+	// 先成功采集一次。
+	h.svc.TrafficTick(ctx)
+	require.Equal(t, app.HealthOK, collectorCheck().Status)
+
+	// 模拟短时采集超时（4 分钟内），应处于宽限期，不标黄、不发邮件。
+	h.api.Fail = errors.New("context deadline exceeded")
+	for range 4 {
+		h.now = h.now.Add(time.Minute)
+		h.svc.TrafficTick(ctx)
+		check := collectorCheck()
+		require.Equal(t, app.HealthOK, check.Status)
+		require.Contains(t, check.Detail, "本次失败暂未告警")
+		h.svc.CheckHealthAlerts(ctx)
+	}
+	require.Empty(t, collectorBodies())
+
+	// 若在宽限期内恢复，应全程不发告警邮件。
+	h.api.Fail = nil
+	h.now = h.now.Add(30 * time.Second)
+	h.svc.TrafficTick(ctx)
+	h.svc.CheckHealthAlerts(ctx)
+	require.Equal(t, app.HealthOK, collectorCheck().Status)
+	require.Empty(t, collectorBodies())
+
+	// 持续失败超过 5 分钟宽限期后，转为警告并连续两轮巡检发送异常通知。
+	h.api.Fail = errors.New("context deadline exceeded")
+	h.now = h.now.Add(time.Minute)
+	h.svc.TrafficTick(ctx)
+	h.svc.CheckHealthAlerts(ctx)
+	require.Empty(t, collectorBodies())
+
+	h.now = h.now.Add(5 * time.Minute)
+	h.svc.TrafficTick(ctx)
+	check := collectorCheck()
+	require.Equal(t, app.HealthWarn, check.Status)
+	require.Equal(t, "context deadline exceeded", check.Detail)
+
+	h.svc.CheckHealthAlerts(ctx)
+	require.Empty(t, collectorBodies(), "a single check after grace period does not alert yet")
+	h.svc.CheckHealthAlerts(ctx)
+	bodies := collectorBodies()
+	require.Len(t, bodies, 1)
+	require.Contains(t, bodies[0], configdoc.EventHealthAlert)
+
+	// 采集恢复后连续两轮正常发送恢复通知。
+	h.api.Fail = nil
+	h.now = h.now.Add(30 * time.Second)
+	h.svc.TrafficTick(ctx)
+	require.Equal(t, app.HealthOK, collectorCheck().Status)
+	h.svc.CheckHealthAlerts(ctx)
+	require.Len(t, collectorBodies(), 1)
+	h.svc.CheckHealthAlerts(ctx)
+	bodies = collectorBodies()
+	require.Len(t, bodies, 2)
+	require.Contains(t, bodies[1], configdoc.EventHealthRecovered)
+}
