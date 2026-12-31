@@ -43,6 +43,27 @@ func TestBuiltinManifestsResolveAndValidate(t *testing.T) {
 	require.Len(t, premiumManifest.ExtraProxies, 1)
 	require.Equal(t, "ts", premiumManifest.ExtraProxies[0].Name)
 	require.False(t, premiumManifest.ExtraProxies[0].DefaultEnabled)
+
+	// 验证 Surge 与 Premium 清单均在 Telegram 前包含 Seagm 分组与规则，普通 Clash 不包含。
+	surgeGroupIdx := make(map[string]int, len(surgeManifest.GroupOrder))
+	for i, name := range surgeManifest.GroupOrder {
+		surgeGroupIdx[name] = i
+	}
+	require.Contains(t, surgeGroupIdx, "Seagm")
+	require.Less(t, surgeGroupIdx["Seagm"], surgeGroupIdx["Telegram"])
+
+	premiumGroupIdx := make(map[string]int, len(premiumManifest.GroupOrder))
+	for i, name := range premiumManifest.GroupOrder {
+		premiumGroupIdx[name] = i
+	}
+	require.Contains(t, premiumGroupIdx, "Seagm")
+	require.Less(t, premiumGroupIdx["Seagm"], premiumGroupIdx["Telegram"])
+
+	clashManifest, err := subgen.GetBuiltinManifest(subgen.FormatClash)
+	require.NoError(t, err)
+	for _, g := range clashManifest.ProxyGroups {
+		require.NotEqual(t, "Seagm", g.Name)
+	}
 }
 
 func TestStructuredRendererMatchesBuiltinSemantics(t *testing.T) {

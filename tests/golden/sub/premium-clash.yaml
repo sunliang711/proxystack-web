@@ -238,6 +238,18 @@ proxy-groups:
       - "Manual Relay"
 
     icon: https://raw.githubusercontent.com/sunliang711/icons/main/1password.png
+  - name: Seagm
+    type: select
+    proxies:
+      - ProxyList
+      - DIRECT
+
+      - 🌐 其他地区
+
+
+      - "Manual Relay"
+
+    icon: https://raw.githubusercontent.com/sunliang711/icons/main/game.png
   - name: Telegram
     type: select
     proxies:
@@ -514,6 +526,12 @@ rule-providers:
     url: https://pub-dd72fbc6e3904a7faf46f1599a3a4f6c.r2.dev/clash/ipDetect.yaml
     path: ./rules/ipDetect.yaml
     interval: 86400
+  SeagmRules:
+    behavior: classical
+    type: http
+    url: https://pub-dd72fbc6e3904a7faf46f1599a3a4f6c.r2.dev/clash/seagm.yaml
+    path: ./rules/seagm.yaml
+    interval: 86400
   TelegramRules:
     behavior: classical
     type: http
@@ -622,6 +640,7 @@ rules:
   - RULE-SET,GithubRules,Github
   - RULE-SET,DockerRules,Docker
   - RULE-SET,IpDetectRules,IP
+  - RULE-SET,SeagmRules,Seagm
   - RULE-SET,TelegramRules,Telegram
   - RULE-SET,TwitterRules,Twitter
   - RULE-SET,DiscordRules,Discord

@@ -79,6 +79,7 @@ Crypto = select, ProxyList, DIRECT, 🌐 其他地区, Manual Relay, icon-url=ht
 Github = select, ProxyList, DIRECT, 🌐 其他地区, Manual Relay, icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/github.png
 Dropbox = select, ProxyList, DIRECT, 🌐 其他地区, Manual Relay, icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/dropbox.png
 1password = select, ProxyList, DIRECT, 🌐 其他地区, Manual Relay, icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/1password.png
+Seagm = select, ProxyList, DIRECT, 🌐 其他地区, Manual Relay, icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/game.png
 Telegram = select, ProxyList, DIRECT, 🌐 其他地区, Manual Relay, icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/telegram.webp
 Twitter = select, ProxyList, DIRECT, 🌐 其他地区, Manual Relay, icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/twitter3.png
 Discord = select, ProxyList, DIRECT, 🌐 其他地区, Manual Relay, icon-url=https://raw.githubusercontent.com/sunliang711/icons/main/discord4.png
@@ -135,6 +136,8 @@ RULE-SET,https://pub-dd72fbc6e3904a7faf46f1599a3a4f6c.r2.dev/surge/dropbox.list,
 RULE-SET,https://pub-dd72fbc6e3904a7faf46f1599a3a4f6c.r2.dev/surge/github.list,Github
 RULE-SET,https://pub-dd72fbc6e3904a7faf46f1599a3a4f6c.r2.dev/surge/docker.list,Docker
 RULE-SET,https://pub-dd72fbc6e3904a7faf46f1599a3a4f6c.r2.dev/surge/ipDetect.list,IP
+# > SEAGM
+RULE-SET,https://pub-dd72fbc6e3904a7faf46f1599a3a4f6c.r2.dev/surge/seagm.list,Seagm
 # > 社交平台
 RULE-SET,https://pub-dd72fbc6e3904a7faf46f1599a3a4f6c.r2.dev/surge/telegram.list,Telegram
 RULE-SET,https://pub-dd72fbc6e3904a7faf46f1599a3a4f6c.r2.dev/surge/twitter.list,Twitter
